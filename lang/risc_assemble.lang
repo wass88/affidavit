@@ -1,0 +1,614 @@
+; 段3(組み立て): 命令ごと simulation を Expr 構造帰納で縫合し、∀ forward simulation を完成。
+;
+; 流れ: srun(rbody(compile e)) を srun_app + rbody_iapp + rapp_assoc で命令単位へ分解し、
+;   sim_push/sim_addop/sim_mulop と帰納法の仮定で不変量をつなぐ。深さは sp_body が司る。
+;
+; risc_simlem.lang までの全成果の上にロードする。
+
+; --- 追加の状態アクセサ ---
+(def rpc (-> RState Nat)
+  (lambda (s RState)
+    (RState_rec (lambda (_ RState) Nat)
+      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (hlt Bool)) pc)
+      s)))
+
+(def rhlt (-> RState Bool)
+  (lambda (s RState)
+    (RState_rec (lambda (_ RState) Bool)
+      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (hlt Bool)) hlt)
+      s)))
+
+; RState の η(単一構成子なので再帰子で証明できる): st の各射影を組み直すと元に戻る。
+; これで「任意状態 s」を「st (rregs s) … 形」へ書き換えられ、命令 sim 補題を s に適用できる。
+(def rstate_eta
+  (forall (s RState) (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) s))
+  (lambda (s RState)
+    (RState_rec
+      (lambda (s RState) (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) s))
+      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (hlt Bool))
+        (refl RState (st regs mem pc out hlt)))
+      s)))
+
+; プログラム連接の結合律
+(def rapp_assoc
+  (forall (a RProg) (forall (b RProg) (forall (c RProg)
+    (Eq RProg (rapp (rapp a b) c) (rapp a (rapp b c))))))
+  (lambda (a RProg)
+    (RProg_rec
+      (lambda (a RProg) (forall (b RProg) (forall (c RProg)
+        (Eq RProg (rapp (rapp a b) c) (rapp a (rapp b c))))))
+      (lambda ((b RProg) (c RProg)) (refl RProg (rapp b c)))
+      (lambda ((i RI) (r RProg)
+               (ih (forall (b RProg) (forall (c RProg)
+                     (Eq RProg (rapp (rapp r b) c) (rapp r (rapp b c)))))))
+        (lambda ((b RProg) (c RProg))
+          (cong RProg RProg (lambda (z RProg) (rcons i z))
+            (rapp (rapp r b) c) (rapp r (rapp b c)) (ih b c))))
+      a)))
+
+; rbody は iapp を rapp へ写す準同型: rbody (iapp c1 c2) = rapp (rbody c1)(rbody c2)
+(def rbody_iapp
+  (forall (c1 ICode) (forall (c2 ICode)
+    (Eq RProg (rbody (iapp c1 c2)) (rapp (rbody c1) (rbody c2)))))
+  (lambda (c1 ICode)
+    (ICode_rec
+      (lambda (c1 ICode) (forall (c2 ICode)
+        (Eq RProg (rbody (iapp c1 c2)) (rapp (rbody c1) (rbody c2)))))
+      (lambda (c2 ICode) (refl RProg (rbody c2)))
+      (lambda ((i Instr) (r ICode)
+               (ih (forall (c2 ICode) (Eq RProg (rbody (iapp r c2)) (rapp (rbody r) (rbody c2))))))
+        (lambda (c2 ICode)
+          (trans RProg
+            (rapp (snip i) (rbody (iapp r c2)))
+            (rapp (snip i) (rapp (rbody r) (rbody c2)))
+            (rapp (rapp (snip i) (rbody r)) (rbody c2))
+            (cong RProg RProg (lambda (z RProg) (rapp (snip i) z))
+              (rbody (iapp r c2)) (rapp (rbody r) (rbody c2)) (ih c2))
+            (eq_sym RProg
+              (rapp (rapp (snip i) (rbody r)) (rbody c2))
+              (rapp (snip i) (rapp (rbody r) (rbody c2)))
+              (rapp_assoc (snip i) (rbody r) (rbody c2))))))
+      c1)))
+
+; srun を rbody(iapp …) 上で分解: srun(rbody(iapp c1 c2)) s = srun(rbody c2)(srun(rbody c1) s)
+(def srun_rbody_iapp
+  (forall (c1 ICode) (forall (c2 ICode) (forall (s RState)
+    (Eq RState (srun (rbody (iapp c1 c2)) s) (srun (rbody c2) (srun (rbody c1) s))))))
+  (lambda ((c1 ICode) (c2 ICode) (s RState))
+    (trans RState
+      (srun (rbody (iapp c1 c2)) s)
+      (srun (rapp (rbody c1) (rbody c2)) s)
+      (srun (rbody c2) (srun (rbody c1) s))
+      (cong RProg RState (lambda (p RProg) (srun p s))
+        (rbody (iapp c1 c2)) (rapp (rbody c1) (rbody c2)) (rbody_iapp c1 c2))
+      (srun_app (rbody c1) (rbody c2) s))))
+
+; --- 命令ごと sp 効果(任意状態; η でレジスタ多相化、reg0 の遷移は mem に依らない) ---
+(def sp_push
+  (forall (s RState) (forall (n Nat)
+    (Eq Nat (get (rregs (srun (snip (push n)) s)) O) (S (get (rregs s) O)))))
+  (lambda ((s RState) (n Nat))
+    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+        (Eq Nat (get (rregs (srun (snip (push n)) x)) O) (S (get (rregs x) O))))
+      (plus_1r (get (rregs s) O))
+      s
+      (rstate_eta s))))
+
+(def sp_addop
+  (forall (s RState)
+    (Eq Nat (get (rregs (srun (snip addop) s)) O) (S (pred (pred (get (rregs s) O))))))
+  (lambda (s RState)
+    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+        (Eq Nat (get (rregs (srun (snip addop) x)) O) (S (pred (pred (get (rregs x) O))))))
+      (plus_1r (pred (pred (get (rregs s) O))))
+      s
+      (rstate_eta s))))
+
+(def sp_mulop
+  (forall (s RState)
+    (Eq Nat (get (rregs (srun (snip mulop) s)) O) (S (pred (pred (get (rregs s) O))))))
+  (lambda (s RState)
+    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+        (Eq Nat (get (rregs (srun (snip mulop) x)) O) (S (pred (pred (get (rregs x) O))))))
+      (plus_1r (pred (pred (get (rregs s) O))))
+      s
+      (rstate_eta s))))
+
+; ★ sp 簿記: srun(rbody(compile e)) は reg0 をちょうど +1 する(任意 e・任意 s、前提不要)。
+;   Add/Mul は a:+1, b:+1, op: S(pred(pred(+2))) = +1 と相殺。Expr 構造帰納。
+(def sp_body
+  (forall (e Expr) (forall (s RState)
+    (Eq Nat (get (rregs (srun (rbody (compile e)) s)) O) (S (get (rregs s) O)))))
+  (lambda (e Expr)
+    (Expr_rec
+      (lambda (e Expr) (forall (s RState)
+        (Eq Nat (get (rregs (srun (rbody (compile e)) s)) O) (S (get (rregs s) O)))))
+      ; Lit n
+      (lambda ((n Nat) (s RState))
+        (trans Nat
+          (get (rregs (srun (rbody (compile (Lit n))) s)) O)
+          (get (rregs (srun (snip (push n)) s)) O)
+          (S (get (rregs s) O))
+          (cong RState Nat (lambda (t RState) (get (rregs t) O))
+            (srun (rbody (compile (Lit n))) s) (srun (snip (push n)) s)
+            (srun_app (snip (push n)) rnil s))
+          (sp_push s n)))
+      ; Add a b
+      (lambda ((a Expr) (b Expr)
+               (ihA (forall (s RState) (Eq Nat (get (rregs (srun (rbody (compile a)) s)) O) (S (get (rregs s) O)))))
+               (ihB (forall (s RState) (Eq Nat (get (rregs (srun (rbody (compile b)) s)) O) (S (get (rregs s) O))))))
+        (lambda (s RState)
+          (trans Nat
+            (get (rregs (srun (rbody (compile (Add a b))) s)) O)
+            (get (rregs (srun (snip addop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))) O)
+            (S (get (rregs s) O))
+            (cong RState Nat (lambda (t RState) (get (rregs t) O))
+              (srun (rbody (compile (Add a b))) s)
+              (srun (snip addop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+              (trans RState
+                (srun (rbody (compile (Add a b))) s)
+                (srun (rbody (iapp (compile b) (icons addop inil))) (srun (rbody (compile a)) s))
+                (srun (snip addop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+                (srun_rbody_iapp (compile a) (iapp (compile b) (icons addop inil)) s)
+                (trans RState
+                  (srun (rbody (iapp (compile b) (icons addop inil))) (srun (rbody (compile a)) s))
+                  (srun (rbody (icons addop inil)) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+                  (srun (snip addop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+                  (srun_rbody_iapp (compile b) (icons addop inil) (srun (rbody (compile a)) s))
+                  (srun_app (snip addop) rnil (srun (rbody (compile b)) (srun (rbody (compile a)) s))))))
+            (trans Nat
+              (get (rregs (srun (snip addop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))) O)
+              (S (pred (pred (get (rregs (srun (rbody (compile b)) (srun (rbody (compile a)) s))) O))))
+              (S (get (rregs s) O))
+              (sp_addop (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+              (cong Nat Nat (lambda (z Nat) (S (pred (pred z))))
+                (get (rregs (srun (rbody (compile b)) (srun (rbody (compile a)) s))) O)
+                (S (S (get (rregs s) O)))
+                (trans Nat
+                  (get (rregs (srun (rbody (compile b)) (srun (rbody (compile a)) s))) O)
+                  (S (get (rregs (srun (rbody (compile a)) s)) O))
+                  (S (S (get (rregs s) O)))
+                  (ihB (srun (rbody (compile a)) s))
+                  (cong Nat Nat (lambda (z Nat) (S z))
+                    (get (rregs (srun (rbody (compile a)) s)) O) (S (get (rregs s) O))
+                    (ihA s))))))))
+      ; Mul a b
+      (lambda ((a Expr) (b Expr)
+               (ihA (forall (s RState) (Eq Nat (get (rregs (srun (rbody (compile a)) s)) O) (S (get (rregs s) O)))))
+               (ihB (forall (s RState) (Eq Nat (get (rregs (srun (rbody (compile b)) s)) O) (S (get (rregs s) O))))))
+        (lambda (s RState)
+          (trans Nat
+            (get (rregs (srun (rbody (compile (Mul a b))) s)) O)
+            (get (rregs (srun (snip mulop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))) O)
+            (S (get (rregs s) O))
+            (cong RState Nat (lambda (t RState) (get (rregs t) O))
+              (srun (rbody (compile (Mul a b))) s)
+              (srun (snip mulop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+              (trans RState
+                (srun (rbody (compile (Mul a b))) s)
+                (srun (rbody (iapp (compile b) (icons mulop inil))) (srun (rbody (compile a)) s))
+                (srun (snip mulop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+                (srun_rbody_iapp (compile a) (iapp (compile b) (icons mulop inil)) s)
+                (trans RState
+                  (srun (rbody (iapp (compile b) (icons mulop inil))) (srun (rbody (compile a)) s))
+                  (srun (rbody (icons mulop inil)) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+                  (srun (snip mulop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+                  (srun_rbody_iapp (compile b) (icons mulop inil) (srun (rbody (compile a)) s))
+                  (srun_app (snip mulop) rnil (srun (rbody (compile b)) (srun (rbody (compile a)) s))))))
+            (trans Nat
+              (get (rregs (srun (snip mulop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))) O)
+              (S (pred (pred (get (rregs (srun (rbody (compile b)) (srun (rbody (compile a)) s))) O))))
+              (S (get (rregs s) O))
+              (sp_mulop (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+              (cong Nat Nat (lambda (z Nat) (S (pred (pred z))))
+                (get (rregs (srun (rbody (compile b)) (srun (rbody (compile a)) s))) O)
+                (S (S (get (rregs s) O)))
+                (trans Nat
+                  (get (rregs (srun (rbody (compile b)) (srun (rbody (compile a)) s))) O)
+                  (S (get (rregs (srun (rbody (compile a)) s)) O))
+                  (S (S (get (rregs s) O)))
+                  (ihB (srun (rbody (compile a)) s))
+                  (cong Nat Nat (lambda (z Nat) (S z))
+                    (get (rregs (srun (rbody (compile a)) s)) O) (S (get (rregs s) O))
+                    (ihA s))))))))
+      e)))
+
+; --- 命令 sim の状態多相版(η 経由。任意状態 s に適用可能)---
+(def sim_push_s
+  (forall (s RState) (forall (n Nat) (forall (stk List)
+    (-> (Eq Bool (leb (S O) (get (rregs s) O)) true)
+    (-> (Eq Bool (stkmem (rmem s) stk (get (rregs s) O)) true)
+        (Eq Bool (stkmem (rmem (srun (snip (push n)) s)) (cons n stk)
+                         (get (rregs (srun (snip (push n)) s)) O)) true))))))
+  (lambda ((s RState) (n Nat) (stk List)
+           (hge (Eq Bool (leb (S O) (get (rregs s) O)) true))
+           (hstk (Eq Bool (stkmem (rmem s) stk (get (rregs s) O)) true)))
+    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+        (Eq Bool (stkmem (rmem (srun (snip (push n)) x)) (cons n stk)
+                         (get (rregs (srun (snip (push n)) x)) O)) true))
+      (sim_push (rregs s) (rmem s) (rpc s) (rout s) (rhlt s) n stk
+        (lt_pred_self (get (rregs s) O) hge) hstk)
+      s (rstate_eta s))))
+
+(def sim_addop_s
+  (forall (s RState) (forall (b Nat) (forall (a Nat) (forall (rest List)
+    (-> (Eq Bool (leb (S O) (pred (pred (get (rregs s) O)))) true)
+    (-> (Eq Bool (stkmem (rmem s) (cons b (cons a rest)) (get (rregs s) O)) true)
+        (Eq Bool (stkmem (rmem (srun (snip addop) s)) (cons (plus a b) rest)
+                         (get (rregs (srun (snip addop) s)) O)) true)))))))
+  (lambda ((s RState) (b Nat) (a Nat) (rest List)
+           (hlo (Eq Bool (leb (S O) (pred (pred (get (rregs s) O)))) true))
+           (hstk (Eq Bool (stkmem (rmem s) (cons b (cons a rest)) (get (rregs s) O)) true)))
+    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+        (Eq Bool (stkmem (rmem (srun (snip addop) x)) (cons (plus a b) rest)
+                         (get (rregs (srun (snip addop) x)) O)) true))
+      (sim_addop (rregs s) (rmem s) (rpc s) (rout s) (rhlt s) b a rest hlo hstk)
+      s (rstate_eta s))))
+
+(def sim_mulop_s
+  (forall (s RState) (forall (b Nat) (forall (a Nat) (forall (rest List)
+    (-> (Eq Bool (leb (S O) (pred (pred (get (rregs s) O)))) true)
+    (-> (Eq Bool (stkmem (rmem s) (cons b (cons a rest)) (get (rregs s) O)) true)
+        (Eq Bool (stkmem (rmem (srun (snip mulop) s)) (cons (times a b) rest)
+                         (get (rregs (srun (snip mulop) s)) O)) true)))))))
+  (lambda ((s RState) (b Nat) (a Nat) (rest List)
+           (hlo (Eq Bool (leb (S O) (pred (pred (get (rregs s) O)))) true))
+           (hstk (Eq Bool (stkmem (rmem s) (cons b (cons a rest)) (get (rregs s) O)) true)))
+    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+        (Eq Bool (stkmem (rmem (srun (snip mulop) x)) (cons (times a b) rest)
+                         (get (rregs (srun (snip mulop) x)) O)) true))
+      (sim_mulop (rregs s) (rmem s) (rpc s) (rout s) (rhlt s) b a rest hlo hstk)
+      s (rstate_eta s))))
+
+; ★★ sim_body: 任意 e に対する body レベル ∀ forward simulation。
+;   srun(rbody(compile e)) を構造的 RISC 機械で走らせると、メモリ–スタック不変量が
+;   cons (eval e) stk について(新 sp の下で)保たれる。Expr 構造帰納。
+;   前提: sp ≥ 1(leb 1 sp)と入力スタック不変量。深さ条件は sp_body で相殺。
+(def sim_body
+  (forall (e Expr) (forall (s RState) (forall (stk List)
+    (-> (Eq Bool (leb (S O) (get (rregs s) O)) true)
+    (-> (Eq Bool (stkmem (rmem s) stk (get (rregs s) O)) true)
+        (Eq Bool (stkmem (rmem (srun (rbody (compile e)) s)) (cons (eval e) stk)
+                         (get (rregs (srun (rbody (compile e)) s)) O)) true))))))
+  (lambda (e Expr)
+    (Expr_rec
+      (lambda (e Expr) (forall (s RState) (forall (stk List)
+        (-> (Eq Bool (leb (S O) (get (rregs s) O)) true)
+        (-> (Eq Bool (stkmem (rmem s) stk (get (rregs s) O)) true)
+            (Eq Bool (stkmem (rmem (srun (rbody (compile e)) s)) (cons (eval e) stk)
+                             (get (rregs (srun (rbody (compile e)) s)) O)) true))))))
+      ; --- Lit n ---
+      (lambda ((n Nat) (s RState) (stk List)
+               (hge (Eq Bool (leb (S O) (get (rregs s) O)) true))
+               (hstk (Eq Bool (stkmem (rmem s) stk (get (rregs s) O)) true)))
+        (J RState (srun (snip (push n)) s)
+          (lambda ((w RState) (_ (Eq RState (srun (snip (push n)) s) w)))
+            (Eq Bool (stkmem (rmem w) (cons n stk) (get (rregs w) O)) true))
+          (sim_push_s s n stk hge hstk)
+          (srun (rbody (compile (Lit n))) s)
+          (eq_sym RState (srun (rbody (compile (Lit n))) s) (srun (snip (push n)) s)
+            (srun_app (snip (push n)) rnil s))))
+      ; --- Add a b ---
+      (lambda ((a Expr) (b Expr)
+               (ihA (forall (s RState) (forall (stk List)
+                      (-> (Eq Bool (leb (S O) (get (rregs s) O)) true)
+                      (-> (Eq Bool (stkmem (rmem s) stk (get (rregs s) O)) true)
+                          (Eq Bool (stkmem (rmem (srun (rbody (compile a)) s)) (cons (eval a) stk)
+                                           (get (rregs (srun (rbody (compile a)) s)) O)) true))))))
+               (ihB (forall (s RState) (forall (stk List)
+                      (-> (Eq Bool (leb (S O) (get (rregs s) O)) true)
+                      (-> (Eq Bool (stkmem (rmem s) stk (get (rregs s) O)) true)
+                          (Eq Bool (stkmem (rmem (srun (rbody (compile b)) s)) (cons (eval b) stk)
+                                           (get (rregs (srun (rbody (compile b)) s)) O)) true)))))))
+        (lambda ((s RState) (stk List)
+                 (hge (Eq Bool (leb (S O) (get (rregs s) O)) true))
+                 (hstk (Eq Bool (stkmem (rmem s) stk (get (rregs s) O)) true)))
+          (J RState (srun (snip addop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+            (lambda ((w RState) (_ (Eq RState (srun (snip addop) (srun (rbody (compile b)) (srun (rbody (compile a)) s))) w)))
+              (Eq Bool (stkmem (rmem w) (cons (plus (eval a) (eval b)) stk) (get (rregs w) O)) true))
+            (sim_addop_s
+              (srun (rbody (compile b)) (srun (rbody (compile a)) s))
+              (eval b) (eval a) stk
+              ; HLO_B: leb 1 (pred(pred(get(rregs sB) O))) = true
+              (trans Bool
+                (leb (S O) (pred (pred (get (rregs (srun (rbody (compile b)) (srun (rbody (compile a)) s))) O))))
+                (leb (S O) (get (rregs s) O))
+                true
+                (cong Nat Bool (lambda (z Nat) (leb (S O) (pred (pred z))))
+                  (get (rregs (srun (rbody (compile b)) (srun (rbody (compile a)) s))) O)
+                  (S (S (get (rregs s) O)))
+                  (trans Nat
+                    (get (rregs (srun (rbody (compile b)) (srun (rbody (compile a)) s))) O)
+                    (S (get (rregs (srun (rbody (compile a)) s)) O))
+                    (S (S (get (rregs s) O)))
+                    (sp_body b (srun (rbody (compile a)) s))
+                    (cong Nat Nat (lambda (z Nat) (S z))
+                      (get (rregs (srun (rbody (compile a)) s)) O) (S (get (rregs s) O))
+                      (sp_body a s))))
+                hge)
+              ; HSTK_B: ihB at sA with (cons (eval a) stk)
+              (ihB (srun (rbody (compile a)) s) (cons (eval a) stk)
+                (cong Nat Bool (lambda (z Nat) (leb (S O) z))
+                  (get (rregs (srun (rbody (compile a)) s)) O) (S (get (rregs s) O))
+                  (sp_body a s))
+                (ihA s stk hge hstk)))
+            (srun (rbody (compile (Add a b))) s)
+            (eq_sym RState
+              (srun (rbody (compile (Add a b))) s)
+              (srun (snip addop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+              (trans RState
+                (srun (rbody (compile (Add a b))) s)
+                (srun (rbody (iapp (compile b) (icons addop inil))) (srun (rbody (compile a)) s))
+                (srun (snip addop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+                (srun_rbody_iapp (compile a) (iapp (compile b) (icons addop inil)) s)
+                (trans RState
+                  (srun (rbody (iapp (compile b) (icons addop inil))) (srun (rbody (compile a)) s))
+                  (srun (rbody (icons addop inil)) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+                  (srun (snip addop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+                  (srun_rbody_iapp (compile b) (icons addop inil) (srun (rbody (compile a)) s))
+                  (srun_app (snip addop) rnil (srun (rbody (compile b)) (srun (rbody (compile a)) s)))))))))
+      ; --- Mul a b ---
+      (lambda ((a Expr) (b Expr)
+               (ihA (forall (s RState) (forall (stk List)
+                      (-> (Eq Bool (leb (S O) (get (rregs s) O)) true)
+                      (-> (Eq Bool (stkmem (rmem s) stk (get (rregs s) O)) true)
+                          (Eq Bool (stkmem (rmem (srun (rbody (compile a)) s)) (cons (eval a) stk)
+                                           (get (rregs (srun (rbody (compile a)) s)) O)) true))))))
+               (ihB (forall (s RState) (forall (stk List)
+                      (-> (Eq Bool (leb (S O) (get (rregs s) O)) true)
+                      (-> (Eq Bool (stkmem (rmem s) stk (get (rregs s) O)) true)
+                          (Eq Bool (stkmem (rmem (srun (rbody (compile b)) s)) (cons (eval b) stk)
+                                           (get (rregs (srun (rbody (compile b)) s)) O)) true)))))))
+        (lambda ((s RState) (stk List)
+                 (hge (Eq Bool (leb (S O) (get (rregs s) O)) true))
+                 (hstk (Eq Bool (stkmem (rmem s) stk (get (rregs s) O)) true)))
+          (J RState (srun (snip mulop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+            (lambda ((w RState) (_ (Eq RState (srun (snip mulop) (srun (rbody (compile b)) (srun (rbody (compile a)) s))) w)))
+              (Eq Bool (stkmem (rmem w) (cons (times (eval a) (eval b)) stk) (get (rregs w) O)) true))
+            (sim_mulop_s
+              (srun (rbody (compile b)) (srun (rbody (compile a)) s))
+              (eval b) (eval a) stk
+              (trans Bool
+                (leb (S O) (pred (pred (get (rregs (srun (rbody (compile b)) (srun (rbody (compile a)) s))) O))))
+                (leb (S O) (get (rregs s) O))
+                true
+                (cong Nat Bool (lambda (z Nat) (leb (S O) (pred (pred z))))
+                  (get (rregs (srun (rbody (compile b)) (srun (rbody (compile a)) s))) O)
+                  (S (S (get (rregs s) O)))
+                  (trans Nat
+                    (get (rregs (srun (rbody (compile b)) (srun (rbody (compile a)) s))) O)
+                    (S (get (rregs (srun (rbody (compile a)) s)) O))
+                    (S (S (get (rregs s) O)))
+                    (sp_body b (srun (rbody (compile a)) s))
+                    (cong Nat Nat (lambda (z Nat) (S z))
+                      (get (rregs (srun (rbody (compile a)) s)) O) (S (get (rregs s) O))
+                      (sp_body a s))))
+                hge)
+              (ihB (srun (rbody (compile a)) s) (cons (eval a) stk)
+                (cong Nat Bool (lambda (z Nat) (leb (S O) z))
+                  (get (rregs (srun (rbody (compile a)) s)) O) (S (get (rregs s) O))
+                  (sp_body a s))
+                (ihA s stk hge hstk)))
+            (srun (rbody (compile (Mul a b))) s)
+            (eq_sym RState
+              (srun (rbody (compile (Mul a b))) s)
+              (srun (snip mulop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+              (trans RState
+                (srun (rbody (compile (Mul a b))) s)
+                (srun (rbody (iapp (compile b) (icons mulop inil))) (srun (rbody (compile a)) s))
+                (srun (snip mulop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+                (srun_rbody_iapp (compile a) (iapp (compile b) (icons mulop inil)) s)
+                (trans RState
+                  (srun (rbody (iapp (compile b) (icons mulop inil))) (srun (rbody (compile a)) s))
+                  (srun (rbody (icons mulop inil)) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+                  (srun (snip mulop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+                  (srun_rbody_iapp (compile b) (icons mulop inil) (srun (rbody (compile a)) s))
+                  (srun_app (snip mulop) rnil (srun (rbody (compile b)) (srun (rbody (compile a)) s)))))))))
+      e)))
+
+; --- 出力テープの追跡(body は出力しない / finish が結果を 1 つ出力する)---
+(def rout_push (forall (s RState) (forall (n Nat) (Eq List (rout (srun (snip (push n)) s)) (rout s))))
+  (lambda ((s RState) (n Nat))
+    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+        (Eq List (rout (srun (snip (push n)) x)) (rout x)))
+      (refl List (rout s)) s (rstate_eta s))))
+
+(def rout_addop (forall (s RState) (Eq List (rout (srun (snip addop) s)) (rout s)))
+  (lambda (s RState)
+    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+        (Eq List (rout (srun (snip addop) x)) (rout x)))
+      (refl List (rout s)) s (rstate_eta s))))
+
+(def rout_mulop (forall (s RState) (Eq List (rout (srun (snip mulop) s)) (rout s)))
+  (lambda (s RState)
+    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+        (Eq List (rout (srun (snip mulop) x)) (rout x)))
+      (refl List (rout s)) s (rstate_eta s))))
+
+; finish スニペット: トップをポップして出力。rout = cons (popped value) old_out。
+(def rout_finish
+  (forall (s RState)
+    (Eq List
+      (rout (srun (rcons (RSet (S (S O)) (S O)) (rcons (RSub O O (S (S O))) (rcons (RLd (S (S (S (S (S O))))) O) (rcons (ROut (S (S (S (S (S O)))))) (rcons RHlt rnil))))) s))
+      (cons (rmem s (pred (get (rregs s) O))) (rout s))))
+  (lambda (s RState)
+    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+        (Eq List
+          (rout (srun (rcons (RSet (S (S O)) (S O)) (rcons (RSub O O (S (S O))) (rcons (RLd (S (S (S (S (S O))))) O) (rcons (ROut (S (S (S (S (S O)))))) (rcons RHlt rnil))))) x))
+          (cons (rmem x (pred (get (rregs x) O))) (rout x))))
+      (refl List (cons (rmem s (pred (get (rregs s) O))) (rout s)))
+      s (rstate_eta s))))
+
+; ★ body は出力テープを変えない(任意 e・任意 s)。Expr 構造帰納。
+(def rout_body
+  (forall (e Expr) (forall (s RState) (Eq List (rout (srun (rbody (compile e)) s)) (rout s))))
+  (lambda (e Expr)
+    (Expr_rec
+      (lambda (e Expr) (forall (s RState) (Eq List (rout (srun (rbody (compile e)) s)) (rout s))))
+      (lambda ((n Nat) (s RState))
+        (trans List
+          (rout (srun (rbody (compile (Lit n))) s))
+          (rout (srun (snip (push n)) s))
+          (rout s)
+          (cong RState List (lambda (t RState) (rout t))
+            (srun (rbody (compile (Lit n))) s) (srun (snip (push n)) s)
+            (srun_app (snip (push n)) rnil s))
+          (rout_push s n)))
+      (lambda ((a Expr) (b Expr)
+               (ihA (forall (s RState) (Eq List (rout (srun (rbody (compile a)) s)) (rout s))))
+               (ihB (forall (s RState) (Eq List (rout (srun (rbody (compile b)) s)) (rout s)))))
+        (lambda (s RState)
+          (trans List
+            (rout (srun (rbody (compile (Add a b))) s))
+            (rout (srun (snip addop) (srun (rbody (compile b)) (srun (rbody (compile a)) s))))
+            (rout s)
+            (cong RState List (lambda (t RState) (rout t))
+              (srun (rbody (compile (Add a b))) s)
+              (srun (snip addop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+              (trans RState
+                (srun (rbody (compile (Add a b))) s)
+                (srun (rbody (iapp (compile b) (icons addop inil))) (srun (rbody (compile a)) s))
+                (srun (snip addop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+                (srun_rbody_iapp (compile a) (iapp (compile b) (icons addop inil)) s)
+                (trans RState
+                  (srun (rbody (iapp (compile b) (icons addop inil))) (srun (rbody (compile a)) s))
+                  (srun (rbody (icons addop inil)) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+                  (srun (snip addop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+                  (srun_rbody_iapp (compile b) (icons addop inil) (srun (rbody (compile a)) s))
+                  (srun_app (snip addop) rnil (srun (rbody (compile b)) (srun (rbody (compile a)) s))))))
+            (trans List
+              (rout (srun (snip addop) (srun (rbody (compile b)) (srun (rbody (compile a)) s))))
+              (rout (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+              (rout s)
+              (rout_addop (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+              (trans List
+                (rout (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+                (rout (srun (rbody (compile a)) s))
+                (rout s)
+                (ihB (srun (rbody (compile a)) s))
+                (ihA s))))))
+      (lambda ((a Expr) (b Expr)
+               (ihA (forall (s RState) (Eq List (rout (srun (rbody (compile a)) s)) (rout s))))
+               (ihB (forall (s RState) (Eq List (rout (srun (rbody (compile b)) s)) (rout s)))))
+        (lambda (s RState)
+          (trans List
+            (rout (srun (rbody (compile (Mul a b))) s))
+            (rout (srun (snip mulop) (srun (rbody (compile b)) (srun (rbody (compile a)) s))))
+            (rout s)
+            (cong RState List (lambda (t RState) (rout t))
+              (srun (rbody (compile (Mul a b))) s)
+              (srun (snip mulop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+              (trans RState
+                (srun (rbody (compile (Mul a b))) s)
+                (srun (rbody (iapp (compile b) (icons mulop inil))) (srun (rbody (compile a)) s))
+                (srun (snip mulop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+                (srun_rbody_iapp (compile a) (iapp (compile b) (icons mulop inil)) s)
+                (trans RState
+                  (srun (rbody (iapp (compile b) (icons mulop inil))) (srun (rbody (compile a)) s))
+                  (srun (rbody (icons mulop inil)) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+                  (srun (snip mulop) (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+                  (srun_rbody_iapp (compile b) (icons mulop inil) (srun (rbody (compile a)) s))
+                  (srun_app (snip mulop) rnil (srun (rbody (compile b)) (srun (rbody (compile a)) s))))))
+            (trans List
+              (rout (srun (snip mulop) (srun (rbody (compile b)) (srun (rbody (compile a)) s))))
+              (rout (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+              (rout s)
+              (rout_mulop (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+              (trans List
+                (rout (srun (rbody (compile b)) (srun (rbody (compile a)) s)))
+                (rout (srun (rbody (compile a)) s))
+                (rout s)
+                (ihB (srun (rbody (compile a)) s))
+                (ihA s))))))
+      e)))
+
+; ★★★ トップレベル ∀ forward simulation(構造的 RISC 機械に対して):
+;   任意の式 e に対し、rgen(compile e) を初期状態 rinit から srun で走らせると、
+;   出力テープが ちょうど cons (eval e) nil になる。
+;   prelude(SET r0=2)→ body(sim_body)→ finish(結果を pop して出力)を srun_app で連接。
+;   前提なし(prelude が sp≥1 を、空入力が不変量を定義的に満たす)。
+(def risc_fwd_sim
+  (forall (e Expr)
+    (Eq List
+      (rout (srun (rgen (compile e)) rinit))
+      (cons (eval e) nil)))
+  (lambda (e Expr)
+    (trans List
+      (rout (srun (rgen (compile e)) rinit))
+      (rout (srun
+              (rcons (RSet (S (S O)) (S O)) (rcons (RSub O O (S (S O))) (rcons (RLd (S (S (S (S (S O))))) O) (rcons (ROut (S (S (S (S (S O)))))) (rcons RHlt rnil)))))
+              (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit))))
+      (cons (eval e) nil)
+      ; 1) rout を chainTop で finish 適用形へ
+      (cong RState List (lambda (t RState) (rout t))
+        (srun (rgen (compile e)) rinit)
+        (srun
+          (rcons (RSet (S (S O)) (S O)) (rcons (RSub O O (S (S O))) (rcons (RLd (S (S (S (S (S O))))) O) (rcons (ROut (S (S (S (S (S O)))))) (rcons RHlt rnil)))))
+          (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit)))
+        (trans RState
+          (srun (rgen (compile e)) rinit)
+          (srun
+            (rapp (rbody (compile e))
+              (rcons (RSet (S (S O)) (S O)) (rcons (RSub O O (S (S O))) (rcons (RLd (S (S (S (S (S O))))) O) (rcons (ROut (S (S (S (S (S O)))))) (rcons RHlt rnil))))))
+            (srun (rcons (RSet O (S (S O))) rnil) rinit))
+          (srun
+            (rcons (RSet (S (S O)) (S O)) (rcons (RSub O O (S (S O))) (rcons (RLd (S (S (S (S (S O))))) O) (rcons (ROut (S (S (S (S (S O)))))) (rcons RHlt rnil)))))
+            (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit)))
+          (srun_app (rcons (RSet O (S (S O))) rnil)
+            (rapp (rbody (compile e))
+              (rcons (RSet (S (S O)) (S O)) (rcons (RSub O O (S (S O))) (rcons (RLd (S (S (S (S (S O))))) O) (rcons (ROut (S (S (S (S (S O)))))) (rcons RHlt rnil))))))
+            rinit)
+          (srun_app (rbody (compile e))
+            (rcons (RSet (S (S O)) (S O)) (rcons (RSub O O (S (S O))) (rcons (RLd (S (S (S (S (S O))))) O) (rcons (ROut (S (S (S (S (S O)))))) (rcons RHlt rnil)))))
+            (srun (rcons (RSet O (S (S O))) rnil) rinit))))
+      ; 2) finish の出力 = cons (popped) old_out、popped = eval e、old_out = nil
+      (trans List
+        (rout (srun
+                (rcons (RSet (S (S O)) (S O)) (rcons (RSub O O (S (S O))) (rcons (RLd (S (S (S (S (S O))))) O) (rcons (ROut (S (S (S (S (S O)))))) (rcons RHlt rnil)))))
+                (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit))))
+        (cons (rmem (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit))
+                    (pred (get (rregs (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit))) O)))
+              (rout (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit))))
+        (cons (eval e) nil)
+        (rout_finish (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit)))
+        (trans List
+          (cons (rmem (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit))
+                      (pred (get (rregs (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit))) O)))
+                (rout (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit))))
+          (cons (eval e)
+                (rout (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit))))
+          (cons (eval e) nil)
+          ; 値: stkmem の先頭 = eval e(sim_body + and_elim_l + eqb_eq)
+          (cong Nat List (lambda (z Nat) (cons z (rout (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit)))))
+            (rmem (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit))
+                  (pred (get (rregs (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit))) O)))
+            (eval e)
+            (eqb_eq
+              (get (rmem (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit)))
+                   (pred (get (rregs (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit))) O)))
+              (eval e)
+              (and_elim_l
+                (eqb (get (rmem (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit)))
+                          (pred (get (rregs (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit))) O)))
+                     (eval e))
+                (stkmem (rmem (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit)))
+                        nil
+                        (pred (get (rregs (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit))) O)))
+                (sim_body e (srun (rcons (RSet O (S (S O))) rnil) rinit) nil
+                  (refl Bool true)
+                  (refl Bool true)))))
+          ; 出力テープ: body は出力しない → nil
+          (cong List List (lambda (l List) (cons (eval e) l))
+            (rout (srun (rbody (compile e)) (srun (rcons (RSet O (S (S O))) rnil) rinit)))
+            nil
+            (rout_body e (srun (rcons (RSet O (S (S O))) rnil) rinit))))))))

@@ -1,0 +1,575 @@
+; 橋渡し: 構造的実行器 srun を、絶対 pc + fuel の忠実機械 run へ接続する。
+;
+; 方針: 直線コード(ジャンプ・停止なし)に対し、消費済み接頭辞 pre を一般化して
+;   pc = lenR pre を厳密に追跡する双模倣 bridge を証明する。各ステップで pre を i 拡張し、
+;   rapp_assoc + plus_1r + lenR_rapp で帰納が閉じる(OOB/fuel 結合を回避)。
+;
+; risc_assemble.lang までの全成果の上にロードする。
+
+; プログラム長は連接で加法的
+(def lenR_rapp (forall (a RProg) (forall (b RProg) (Eq Nat (lenR (rapp a b)) (plus (lenR a) (lenR b)))))
+  (lambda (a RProg)
+    (RProg_rec (lambda (a RProg) (forall (b RProg) (Eq Nat (lenR (rapp a b)) (plus (lenR a) (lenR b)))))
+      (lambda (b RProg) (refl Nat (lenR b)))
+      (lambda ((i RI) (r RProg) (ih (forall (b RProg) (Eq Nat (lenR (rapp r b)) (plus (lenR r) (lenR b))))))
+        (lambda (b RProg)
+          (cong Nat Nat (lambda (z Nat) (S z)) (lenR (rapp r b)) (plus (lenR r) (lenR b)) (ih b))))
+      a)))
+
+; 接頭辞の直後の命令を読む: fetch (rapp pre X) (lenR pre) = fetch X O
+(def fetch_rapp_at0 (forall (pre RProg) (forall (x RProg) (Eq RI (fetch (rapp pre x) (lenR pre)) (fetch x O))))
+  (lambda (pre RProg)
+    (RProg_rec (lambda (pre RProg) (forall (x RProg) (Eq RI (fetch (rapp pre x) (lenR pre)) (fetch x O))))
+      (lambda (x RProg) (refl RI (fetch x O)))
+      (lambda ((j RI) (pre2 RProg) (ih (forall (x RProg) (Eq RI (fetch (rapp pre2 x) (lenR pre2)) (fetch x O)))))
+        (lambda (x RProg) (ih x)))
+      pre)))
+
+; 命令が直線的(ジャンプ・停止でない)か
+(def linear1 (-> RI Bool)
+  (lambda (i RI)
+    (RI_rec (lambda (_ RI) Bool)
+      (lambda ((d Nat) (imm Nat)) true)        ; RSet
+      (lambda ((d Nat) (s Nat)) true)          ; RMov
+      (lambda ((d Nat) (x Nat) (y Nat)) true)  ; RAdd
+      (lambda ((d Nat) (x Nat) (y Nat)) true)  ; RSub
+      (lambda ((d Nat) (x Nat) (y Nat)) true)  ; RMul
+      (lambda ((d Nat) (a Nat)) true)          ; RLd
+      (lambda ((a Nat) (s Nat)) true)          ; RSt
+      (lambda ((r Nat) (tgt Nat)) false)       ; RJz
+      (lambda (tgt Nat) false)                 ; RJmp
+      (lambda (d Nat) true)                     ; RIn
+      (lambda (s Nat) true)                     ; ROut
+      false                                     ; RHlt
+      i)))
+
+; プログラム全体が直線的
+(def linear (-> RProg Bool)
+  (lambda (p RProg)
+    (RProg_rec (lambda (_ RProg) Bool)
+      true
+      (lambda ((i RI) (r RProg) (ih Bool)) (and (linear1 i) ih))
+      p)))
+
+; 直線性は連接で保たれる
+(def linear_rapp
+  (forall (a RProg) (forall (b RProg)
+    (-> (Eq Bool (linear a) true) (-> (Eq Bool (linear b) true) (Eq Bool (linear (rapp a b)) true)))))
+  (lambda (a RProg)
+    (RProg_rec
+      (lambda (a RProg) (forall (b RProg)
+        (-> (Eq Bool (linear a) true) (-> (Eq Bool (linear b) true) (Eq Bool (linear (rapp a b)) true)))))
+      (lambda ((b RProg) (ha (Eq Bool (linear rnil) true)) (hb (Eq Bool (linear b) true))) hb)
+      (lambda ((i RI) (r RProg)
+               (ih (forall (b RProg)
+                     (-> (Eq Bool (linear r) true) (-> (Eq Bool (linear b) true) (Eq Bool (linear (rapp r b)) true))))))
+        (lambda ((b RProg) (ha (Eq Bool (linear (rcons i r)) true)) (hb (Eq Bool (linear b) true)))
+          (trans Bool
+            (and (linear1 i) (linear (rapp r b)))
+            (and true (linear (rapp r b)))
+            true
+            (cong Bool Bool (lambda (z Bool) (and z (linear (rapp r b))))
+              (linear1 i) true (and_elim_l (linear1 i) (linear r) ha))
+            (ih b (and_elim_r (linear1 i) (linear r) ha) hb))))
+      a)))
+
+; スニペットは直線的(具体プログラムなので計算で true)
+(def linear_snip (forall (i Instr) (Eq Bool (linear (snip i)) true))
+  (lambda (i Instr)
+    (Instr_rec (lambda (i Instr) (Eq Bool (linear (snip i)) true))
+      (lambda (n Nat) (refl Bool true))
+      (refl Bool true)
+      (refl Bool true)
+      i)))
+
+; コンパイル本体は直線的(ICode 構造帰納)
+(def linear_body (forall (c ICode) (Eq Bool (linear (rbody c)) true))
+  (lambda (c ICode)
+    (ICode_rec (lambda (c ICode) (Eq Bool (linear (rbody c)) true))
+      (refl Bool true)
+      (lambda ((i Instr) (r ICode) (ih (Eq Bool (linear (rbody r)) true)))
+        (linear_rapp (snip i) (rbody r) (linear_snip i) ih))
+      c)))
+
+; 直線命令は pc をちょうど +1 する
+(def exec1_pc
+  (forall (regs (-> Nat Nat)) (forall (mem (-> Nat Nat)) (forall (pc Nat) (forall (out List) (forall (i RI)
+    (-> (Eq Bool (linear1 i) true) (Eq Nat (rpc (exec1 regs mem pc out i)) (S pc))))))))
+  (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (i RI))
+    (RI_rec (lambda (i RI) (-> (Eq Bool (linear1 i) true) (Eq Nat (rpc (exec1 regs mem pc out i)) (S pc))))
+      (lambda ((d Nat) (imm Nat) (h (Eq Bool (linear1 (RSet d imm)) true))) (refl Nat (S pc)))
+      (lambda ((d Nat) (s Nat) (h (Eq Bool (linear1 (RMov d s)) true))) (refl Nat (S pc)))
+      (lambda ((d Nat) (x Nat) (y Nat) (h (Eq Bool (linear1 (RAdd d x y)) true))) (refl Nat (S pc)))
+      (lambda ((d Nat) (x Nat) (y Nat) (h (Eq Bool (linear1 (RSub d x y)) true))) (refl Nat (S pc)))
+      (lambda ((d Nat) (x Nat) (y Nat) (h (Eq Bool (linear1 (RMul d x y)) true))) (refl Nat (S pc)))
+      (lambda ((d Nat) (a Nat) (h (Eq Bool (linear1 (RLd d a)) true))) (refl Nat (S pc)))
+      (lambda ((a Nat) (s Nat) (h (Eq Bool (linear1 (RSt a s)) true))) (refl Nat (S pc)))
+      (lambda ((r Nat) (tgt Nat) (h (Eq Bool (linear1 (RJz r tgt)) true)))
+        (absurdB (Eq Nat (rpc (exec1 regs mem pc out (RJz r tgt))) (S pc)) (eq_sym Bool false true h)))
+      (lambda ((tgt Nat) (h (Eq Bool (linear1 (RJmp tgt)) true)))
+        (absurdB (Eq Nat (rpc (exec1 regs mem pc out (RJmp tgt))) (S pc)) (eq_sym Bool false true h)))
+      (lambda ((d Nat) (h (Eq Bool (linear1 (RIn d)) true))) (refl Nat (S pc)))
+      (lambda ((s Nat) (h (Eq Bool (linear1 (ROut s)) true))) (refl Nat (S pc)))
+      (lambda (h (Eq Bool (linear1 RHlt) true))
+        (absurdB (Eq Nat (rpc (exec1 regs mem pc out RHlt)) (S pc)) (eq_sym Bool false true h)))
+      i)))
+
+; 直線命令は停止しない
+(def exec1_hlt
+  (forall (regs (-> Nat Nat)) (forall (mem (-> Nat Nat)) (forall (pc Nat) (forall (out List) (forall (i RI)
+    (-> (Eq Bool (linear1 i) true) (Eq Bool (rhlt (exec1 regs mem pc out i)) false)))))))
+  (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (i RI))
+    (RI_rec (lambda (i RI) (-> (Eq Bool (linear1 i) true) (Eq Bool (rhlt (exec1 regs mem pc out i)) false)))
+      (lambda ((d Nat) (imm Nat) (h (Eq Bool (linear1 (RSet d imm)) true))) (refl Bool false))
+      (lambda ((d Nat) (s Nat) (h (Eq Bool (linear1 (RMov d s)) true))) (refl Bool false))
+      (lambda ((d Nat) (x Nat) (y Nat) (h (Eq Bool (linear1 (RAdd d x y)) true))) (refl Bool false))
+      (lambda ((d Nat) (x Nat) (y Nat) (h (Eq Bool (linear1 (RSub d x y)) true))) (refl Bool false))
+      (lambda ((d Nat) (x Nat) (y Nat) (h (Eq Bool (linear1 (RMul d x y)) true))) (refl Bool false))
+      (lambda ((d Nat) (a Nat) (h (Eq Bool (linear1 (RLd d a)) true))) (refl Bool false))
+      (lambda ((a Nat) (s Nat) (h (Eq Bool (linear1 (RSt a s)) true))) (refl Bool false))
+      (lambda ((r Nat) (tgt Nat) (h (Eq Bool (linear1 (RJz r tgt)) true)))
+        (absurdB (Eq Bool (rhlt (exec1 regs mem pc out (RJz r tgt))) false) (eq_sym Bool false true h)))
+      (lambda ((tgt Nat) (h (Eq Bool (linear1 (RJmp tgt)) true)))
+        (absurdB (Eq Bool (rhlt (exec1 regs mem pc out (RJmp tgt))) false) (eq_sym Bool false true h)))
+      (lambda ((d Nat) (h (Eq Bool (linear1 (RIn d)) true))) (refl Bool false))
+      (lambda ((s Nat) (h (Eq Bool (linear1 (ROut s)) true))) (refl Bool false))
+      (lambda (h (Eq Bool (linear1 RHlt) true))
+        (absurdB (Eq Bool (rhlt (exec1 regs mem pc out RHlt)) false) (eq_sym Bool false true h)))
+      i)))
+
+; ★★ bridge: 直線プログラム p について、接頭辞 pre を消費した状態(pc=lenR pre)から
+;   run を lenR p ステップ回すと srun p と一致する。RProg 構造帰納。
+;   各ステップで pre を i 拡張(pre2=pre++[i])し、fetch_rapp_at0 で先頭命令 i を取り出し、
+;   exec1_pc/exec1_hlt で次状態を st 形へ整え、rapp_assoc/lenR_rapp/plus_1r で IH に接続。
+(def bridge
+  (forall (p RProg) (forall (pre RProg) (forall (rest RProg)
+    (forall (regs (-> Nat Nat)) (forall (mem (-> Nat Nat)) (forall (out List)
+      (-> (Eq Bool (linear p) true)
+          (Eq RState
+            (run (lenR p) (rapp pre (rapp p rest)) (st regs mem (lenR pre) out false))
+            (srun p (st regs mem (lenR pre) out false))))))))))
+  (lambda (p RProg)
+    (RProg_rec
+      (lambda (p RProg) (forall (pre RProg) (forall (rest RProg)
+        (forall (regs (-> Nat Nat)) (forall (mem (-> Nat Nat)) (forall (out List)
+          (-> (Eq Bool (linear p) true)
+              (Eq RState
+                (run (lenR p) (rapp pre (rapp p rest)) (st regs mem (lenR pre) out false))
+                (srun p (st regs mem (lenR pre) out false))))))))))
+      ; p = rnil: run O = id, srun rnil = id
+      (lambda ((pre RProg) (rest RProg) (regs (-> Nat Nat)) (mem (-> Nat Nat)) (out List)
+               (h (Eq Bool (linear rnil) true)))
+        (refl RState (st regs mem (lenR pre) out false)))
+      ; p = rcons i r
+      (lambda ((i RI) (r RProg)
+               (ih (forall (pre RProg) (forall (rest RProg)
+                     (forall (regs (-> Nat Nat)) (forall (mem (-> Nat Nat)) (forall (out List)
+                       (-> (Eq Bool (linear r) true)
+                           (Eq RState
+                             (run (lenR r) (rapp pre (rapp r rest)) (st regs mem (lenR pre) out false))
+                             (srun r (st regs mem (lenR pre) out false)))))))))))
+        (lambda ((pre RProg) (rest RProg) (regs (-> Nat Nat)) (mem (-> Nat Nat)) (out List)
+                 (h (Eq Bool (linear (rcons i r)) true)))
+          (trans RState
+            (run (S (lenR r)) (rapp pre (rapp (rcons i r) rest)) (st regs mem (lenR pre) out false))
+            (run (lenR r) (rapp pre (rapp (rcons i r) rest)) (exec1 regs mem (lenR pre) out i))
+            (srun (rcons i r) (st regs mem (lenR pre) out false))
+            ; part1: 1 ステップ実行。fetch で先頭=i を取り出す
+            (cong RState RState
+              (lambda (w RState) (run (lenR r) (rapp pre (rapp (rcons i r) rest)) w))
+              (step1 (rapp pre (rapp (rcons i r) rest)) (st regs mem (lenR pre) out false))
+              (exec1 regs mem (lenR pre) out i)
+              (cong RI RState
+                (lambda (w RI) (exec1 regs mem (lenR pre) out w))
+                (fetch (rapp pre (rapp (rcons i r) rest)) (lenR pre))
+                i
+                (fetch_rapp_at0 pre (rapp (rcons i r) rest))))
+            ; part2 (target): run (lenR r) P e1 = srun r e1 = srun (rcons i r) s0
+            (trans RState
+              (run (lenR r) (rapp pre (rapp (rcons i r) rest)) (exec1 regs mem (lenR pre) out i))
+              (run (lenR r) (rapp (rapp pre (rcons i rnil)) (rapp r rest))
+                   (st (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                       (lenR (rapp pre (rcons i rnil))) (rout (exec1 regs mem (lenR pre) out i)) false))
+              (srun (rcons i r) (st regs mem (lenR pre) out false))
+              ; LHSeq: run (lenR r) P e1 = run (lenR r) PROG ST
+              (trans RState
+                (run (lenR r) (rapp pre (rapp (rcons i r) rest)) (exec1 regs mem (lenR pre) out i))
+                (run (lenR r) (rapp (rapp pre (rcons i rnil)) (rapp r rest)) (exec1 regs mem (lenR pre) out i))
+                (run (lenR r) (rapp (rapp pre (rcons i rnil)) (rapp r rest))
+                     (st (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                         (lenR (rapp pre (rcons i rnil))) (rout (exec1 regs mem (lenR pre) out i)) false))
+                ; rewrite program P -> PROG
+                (cong RProg RState
+                  (lambda (w RProg) (run (lenR r) w (exec1 regs mem (lenR pre) out i)))
+                  (rapp pre (rapp (rcons i r) rest))
+                  (rapp (rapp pre (rcons i rnil)) (rapp r rest))
+                  (eq_sym RProg
+                    (rapp (rapp pre (rcons i rnil)) (rapp r rest))
+                    (rapp pre (rapp (rcons i r) rest))
+                    (rapp_assoc pre (rcons i rnil) (rapp r rest))))
+                ; rewrite state e1 -> ST
+                (cong RState RState
+                  (lambda (w RState) (run (lenR r) (rapp (rapp pre (rcons i rnil)) (rapp r rest)) w))
+                  (exec1 regs mem (lenR pre) out i)
+                  (st (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                      (lenR (rapp pre (rcons i rnil))) (rout (exec1 regs mem (lenR pre) out i)) false)
+                  (eq_sym RState
+                    (st (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                        (lenR (rapp pre (rcons i rnil))) (rout (exec1 regs mem (lenR pre) out i)) false)
+                    (exec1 regs mem (lenR pre) out i)
+                    ; stateEq: ST = e1
+                    (trans RState
+                      (st (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                          (lenR (rapp pre (rcons i rnil))) (rout (exec1 regs mem (lenR pre) out i)) false)
+                      (st (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                          (rpc (exec1 regs mem (lenR pre) out i)) (rout (exec1 regs mem (lenR pre) out i))
+                          (rhlt (exec1 regs mem (lenR pre) out i)))
+                      (exec1 regs mem (lenR pre) out i)
+                      ; STEP_A: ST = full-eta-form
+                      (trans RState
+                        (st (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                            (lenR (rapp pre (rcons i rnil))) (rout (exec1 regs mem (lenR pre) out i)) false)
+                        (st (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                            (rpc (exec1 regs mem (lenR pre) out i)) (rout (exec1 regs mem (lenR pre) out i)) false)
+                        (st (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                            (rpc (exec1 regs mem (lenR pre) out i)) (rout (exec1 regs mem (lenR pre) out i))
+                            (rhlt (exec1 regs mem (lenR pre) out i)))
+                        ; rewrite pc field: lenR pre2 -> rpc e1
+                        (cong Nat RState
+                          (lambda (w Nat) (st (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                                              w (rout (exec1 regs mem (lenR pre) out i)) false))
+                          (lenR (rapp pre (rcons i rnil)))
+                          (rpc (exec1 regs mem (lenR pre) out i))
+                          ; pcEq: lenR pre2 = S(lenR pre) = rpc e1
+                          (trans Nat
+                            (lenR (rapp pre (rcons i rnil)))
+                            (S (lenR pre))
+                            (rpc (exec1 regs mem (lenR pre) out i))
+                            (trans Nat
+                              (lenR (rapp pre (rcons i rnil)))
+                              (plus (lenR pre) (S O))
+                              (S (lenR pre))
+                              (lenR_rapp pre (rcons i rnil))
+                              (plus_1r (lenR pre)))
+                            (eq_sym Nat
+                              (rpc (exec1 regs mem (lenR pre) out i))
+                              (S (lenR pre))
+                              (exec1_pc regs mem (lenR pre) out i (and_elim_l (linear1 i) (linear r) h)))))
+                        ; rewrite hlt field: false -> rhlt e1
+                        (cong Bool RState
+                          (lambda (w Bool) (st (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                                              (rpc (exec1 regs mem (lenR pre) out i)) (rout (exec1 regs mem (lenR pre) out i)) w))
+                          false
+                          (rhlt (exec1 regs mem (lenR pre) out i))
+                          (eq_sym Bool
+                            (rhlt (exec1 regs mem (lenR pre) out i))
+                            false
+                            (exec1_hlt regs mem (lenR pre) out i (and_elim_l (linear1 i) (linear r) h)))))
+                      ; rstate_eta e1
+                      (rstate_eta (exec1 regs mem (lenR pre) out i))))))
+              ; (run (lenR r) PROG ST = srun r ST = srun r e1 = srun (rcons i r) s0)
+              (trans RState
+                (run (lenR r) (rapp (rapp pre (rcons i rnil)) (rapp r rest))
+                     (st (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                         (lenR (rapp pre (rcons i rnil))) (rout (exec1 regs mem (lenR pre) out i)) false))
+                (srun r (st (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                            (lenR (rapp pre (rcons i rnil))) (rout (exec1 regs mem (lenR pre) out i)) false))
+                (srun (rcons i r) (st regs mem (lenR pre) out false))
+                ; IH at pre2
+                (ih (rapp pre (rcons i rnil)) rest
+                    (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                    (rout (exec1 regs mem (lenR pre) out i))
+                    (and_elim_r (linear1 i) (linear r) h))
+                ; RHSeq: srun r ST = srun r e1  (= srun (rcons i r) s0 definitionally)
+                (cong RState RState
+                  (lambda (w RState) (srun r w))
+                  (st (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                      (lenR (rapp pre (rcons i rnil))) (rout (exec1 regs mem (lenR pre) out i)) false)
+                  (exec1 regs mem (lenR pre) out i)
+                  ; stateEq again
+                  (trans RState
+                    (st (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                        (lenR (rapp pre (rcons i rnil))) (rout (exec1 regs mem (lenR pre) out i)) false)
+                    (st (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                        (rpc (exec1 regs mem (lenR pre) out i)) (rout (exec1 regs mem (lenR pre) out i))
+                        (rhlt (exec1 regs mem (lenR pre) out i)))
+                    (exec1 regs mem (lenR pre) out i)
+                    (trans RState
+                      (st (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                          (lenR (rapp pre (rcons i rnil))) (rout (exec1 regs mem (lenR pre) out i)) false)
+                      (st (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                          (rpc (exec1 regs mem (lenR pre) out i)) (rout (exec1 regs mem (lenR pre) out i)) false)
+                      (st (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                          (rpc (exec1 regs mem (lenR pre) out i)) (rout (exec1 regs mem (lenR pre) out i))
+                          (rhlt (exec1 regs mem (lenR pre) out i)))
+                      (cong Nat RState
+                        (lambda (w Nat) (st (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                                            w (rout (exec1 regs mem (lenR pre) out i)) false))
+                        (lenR (rapp pre (rcons i rnil)))
+                        (rpc (exec1 regs mem (lenR pre) out i))
+                        (trans Nat
+                          (lenR (rapp pre (rcons i rnil)))
+                          (S (lenR pre))
+                          (rpc (exec1 regs mem (lenR pre) out i))
+                          (trans Nat
+                            (lenR (rapp pre (rcons i rnil)))
+                            (plus (lenR pre) (S O))
+                            (S (lenR pre))
+                            (lenR_rapp pre (rcons i rnil))
+                            (plus_1r (lenR pre)))
+                          (eq_sym Nat
+                            (rpc (exec1 regs mem (lenR pre) out i))
+                            (S (lenR pre))
+                            (exec1_pc regs mem (lenR pre) out i (and_elim_l (linear1 i) (linear r) h)))))
+                      (cong Bool RState
+                        (lambda (w Bool) (st (rregs (exec1 regs mem (lenR pre) out i)) (rmem (exec1 regs mem (lenR pre) out i))
+                                            (rpc (exec1 regs mem (lenR pre) out i)) (rout (exec1 regs mem (lenR pre) out i)) w))
+                        false
+                        (rhlt (exec1 regs mem (lenR pre) out i))
+                        (eq_sym Bool
+                          (rhlt (exec1 regs mem (lenR pre) out i))
+                          false
+                          (exec1_hlt regs mem (lenR pre) out i (and_elim_l (linear1 i) (linear r) h)))))
+                    (rstate_eta (exec1 regs mem (lenR pre) out i)))))))))
+      p)))
+
+; rgen の構成部品(prelude / finish の直線部)
+(def lpre RProg (rcons (RSet O (S (S O))) rnil))
+(def lfin RProg
+  (rcons (RSet (S (S O)) (S O)) (rcons (RSub O O (S (S O)))
+    (rcons (RLd (S (S (S (S (S O))))) O) (rcons (ROut (S (S (S (S (S O)))))) rnil)))))
+; rgen の直線部 = prelude ++ body ++ finish直線部(末尾 RHlt を除く)
+(def linpart (-> ICode RProg) (lambda (c ICode) (rapp lpre (rapp (rbody c) lfin))))
+
+; RHlt の sstep は出力を変えない
+(def rout_sstep_hlt (forall (s RState) (Eq List (rout (sstep RHlt s)) (rout s)))
+  (lambda (s RState)
+    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+        (Eq List (rout (sstep RHlt x)) (rout x)))
+      (refl List (rout s)) s (rstate_eta s))))
+
+; rgen c = linpart c ++ [RHlt](rapp_assoc 2 回)
+(def rgen_eq (forall (c ICode) (Eq RProg (rgen c) (rapp (linpart c) (rcons RHlt rnil))))
+  (lambda (c ICode)
+    (trans RProg
+      (rgen c)
+      (rapp lpre (rapp (rapp (rbody c) lfin) (rcons RHlt rnil)))
+      (rapp (linpart c) (rcons RHlt rnil))
+      (cong RProg RProg (lambda (x RProg) (rapp lpre x))
+        (rapp (rbody c) (rapp lfin (rcons RHlt rnil)))
+        (rapp (rapp (rbody c) lfin) (rcons RHlt rnil))
+        (eq_sym RProg
+          (rapp (rapp (rbody c) lfin) (rcons RHlt rnil))
+          (rapp (rbody c) (rapp lfin (rcons RHlt rnil)))
+          (rapp_assoc (rbody c) lfin (rcons RHlt rnil))))
+      (eq_sym RProg
+        (rapp (rapp lpre (rapp (rbody c) lfin)) (rcons RHlt rnil))
+        (rapp lpre (rapp (rapp (rbody c) lfin) (rcons RHlt rnil)))
+        (rapp_assoc lpre (rapp (rbody c) lfin) (rcons RHlt rnil))))))
+
+; linpart は直線的
+(def linear_linpart (forall (c ICode) (Eq Bool (linear (linpart c)) true))
+  (lambda (c ICode)
+    (linear_rapp lpre (rapp (rbody c) lfin) (refl Bool true)
+      (linear_rapp (rbody c) lfin (linear_body c) (refl Bool true)))))
+
+; ★★★ トップレベル(忠実機械 run): rgen(compile e) を絶対 pc+fuel 機械 run で linpart 長
+;   ステップ走らせると、出力テープがちょうど cons (eval e) nil。
+;   = bridge で run=srun(linpart)へ、risc_fwd_sim と接続(末尾 RHlt は出力を変えない)。
+(def run_fwd_sim
+  (forall (e Expr)
+    (Eq List (rout (run (lenR (linpart (compile e))) (rgen (compile e)) rinit)) (cons (eval e) nil)))
+  (lambda (e Expr)
+    (trans List
+      (rout (run (lenR (linpart (compile e))) (rgen (compile e)) rinit))
+      (rout (srun (linpart (compile e)) rinit))
+      (cons (eval e) nil)
+      (cong RState List (lambda (t RState) (rout t))
+        (run (lenR (linpart (compile e))) (rgen (compile e)) rinit)
+        (srun (linpart (compile e)) rinit)
+        (trans RState
+          (run (lenR (linpart (compile e))) (rgen (compile e)) rinit)
+          (run (lenR (linpart (compile e))) (rapp (linpart (compile e)) (rcons RHlt rnil)) rinit)
+          (srun (linpart (compile e)) rinit)
+          (cong RProg RState (lambda (p RProg) (run (lenR (linpart (compile e))) p rinit))
+            (rgen (compile e)) (rapp (linpart (compile e)) (rcons RHlt rnil)) (rgen_eq (compile e)))
+          (bridge (linpart (compile e)) rnil (rcons RHlt rnil)
+            (lambda (_ Nat) O) (lambda (_ Nat) O) nil
+            (linear_linpart (compile e)))))
+      (trans List
+        (rout (srun (linpart (compile e)) rinit))
+        (rout (srun (rgen (compile e)) rinit))
+        (cons (eval e) nil)
+        (eq_sym List
+          (rout (srun (rgen (compile e)) rinit))
+          (rout (srun (linpart (compile e)) rinit))
+          (trans List
+            (rout (srun (rgen (compile e)) rinit))
+            (rout (sstep RHlt (srun (linpart (compile e)) rinit)))
+            (rout (srun (linpart (compile e)) rinit))
+            (cong RState List (lambda (t RState) (rout t))
+              (srun (rgen (compile e)) rinit)
+              (sstep RHlt (srun (linpart (compile e)) rinit))
+              (trans RState
+                (srun (rgen (compile e)) rinit)
+                (srun (rapp (linpart (compile e)) (rcons RHlt rnil)) rinit)
+                (sstep RHlt (srun (linpart (compile e)) rinit))
+                (cong RProg RState (lambda (p RProg) (srun p rinit))
+                  (rgen (compile e)) (rapp (linpart (compile e)) (rcons RHlt rnil)) (rgen_eq (compile e)))
+                (srun_app (linpart (compile e)) (rcons RHlt rnil) rinit)))
+            (rout_sstep_hlt (srun (linpart (compile e)) rinit))))
+        (risc_fwd_sim e)))))
+
+; --- fuel を停止まで伸ばす完全版 ---
+; 直線命令 1 つの sstep は pc を +1
+(def sstep_pc
+  (forall (i RI) (forall (s RState) (-> (Eq Bool (linear1 i) true) (Eq Nat (rpc (sstep i s)) (S (rpc s))))))
+  (lambda ((i RI) (s RState) (h (Eq Bool (linear1 i) true)))
+    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+        (Eq Nat (rpc (sstep i x)) (S (rpc x))))
+      (exec1_pc (rregs s) (rmem s) (rpc s) (rout s) i h)
+      s (rstate_eta s))))
+
+; 直線プログラム p を srun すると pc は lenR p だけ進む
+(def srun_pc
+  (forall (p RProg) (forall (s RState) (-> (Eq Bool (linear p) true) (Eq Nat (rpc (srun p s)) (plus (rpc s) (lenR p))))))
+  (lambda (p RProg)
+    (RProg_rec
+      (lambda (p RProg) (forall (s RState) (-> (Eq Bool (linear p) true) (Eq Nat (rpc (srun p s)) (plus (rpc s) (lenR p))))))
+      (lambda ((s RState) (h (Eq Bool (linear rnil) true)))
+        (eq_sym Nat (plus (rpc s) O) (rpc s) (plus_n_O (rpc s))))
+      (lambda ((i RI) (r RProg)
+               (ih (forall (s RState) (-> (Eq Bool (linear r) true) (Eq Nat (rpc (srun r s)) (plus (rpc s) (lenR r)))))))
+        (lambda ((s RState) (h (Eq Bool (linear (rcons i r)) true)))
+          (trans Nat
+            (rpc (srun (rcons i r) s))
+            (plus (S (rpc s)) (lenR r))
+            (plus (rpc s) (S (lenR r)))
+            (trans Nat
+              (rpc (srun (rcons i r) s))
+              (plus (rpc (sstep i s)) (lenR r))
+              (plus (S (rpc s)) (lenR r))
+              (ih (sstep i s) (and_elim_r (linear1 i) (linear r) h))
+              (cong Nat Nat (lambda (z Nat) (plus z (lenR r)))
+                (rpc (sstep i s)) (S (rpc s)) (sstep_pc i s (and_elim_l (linear1 i) (linear r) h))))
+            (eq_sym Nat (plus (rpc s) (S (lenR r))) (S (plus (rpc s) (lenR r))) (plus_n_S (rpc s) (lenR r))))))
+      p)))
+
+; lenR(rgen c) = S(lenR(linpart c))
+(def lenR_rgen_eq (forall (c ICode) (Eq Nat (lenR (rgen c)) (S (lenR (linpart c)))))
+  (lambda (c ICode)
+    (trans Nat
+      (lenR (rgen c))
+      (lenR (rapp (linpart c) (rcons RHlt rnil)))
+      (S (lenR (linpart c)))
+      (cong RProg Nat (lambda (p RProg) (lenR p)) (rgen c) (rapp (linpart c) (rcons RHlt rnil)) (rgen_eq c))
+      (trans Nat
+        (lenR (rapp (linpart c) (rcons RHlt rnil)))
+        (plus (lenR (linpart c)) (S O))
+        (S (lenR (linpart c)))
+        (lenR_rapp (linpart c) (rcons RHlt rnil))
+        (plus_1r (lenR (linpart c)))))))
+
+; fetch p (rpc s) = RHlt なら step1 は出力を変えない(両分岐とも out=rout s)
+(def step1_out_rhlt
+  (forall (p RProg) (forall (s RState) (-> (Eq RI (fetch p (rpc s)) RHlt) (Eq List (rout (step1 p s)) (rout s)))))
+  (lambda ((p RProg) (s RState) (hf (Eq RI (fetch p (rpc s)) RHlt)))
+    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+        (Eq List (rout (step1 p x)) (rout x)))
+      (Bool_rec
+        (lambda (hlt Bool)
+          (Eq List
+            (rout (Bool_rec (lambda (_ Bool) RState)
+                     (st (rregs s) (rmem s) (rpc s) (rout s) true)
+                     (exec1 (rregs s) (rmem s) (rpc s) (rout s) (fetch p (rpc s)))
+                     hlt))
+            (rout s)))
+        (refl List (rout s))
+        (cong RI List (lambda (w RI) (rout (exec1 (rregs s) (rmem s) (rpc s) (rout s) w)))
+          (fetch p (rpc s)) RHlt hf)
+        (rhlt s))
+      s (rstate_eta s))))
+
+; ★★★ 完全版トップレベル: rgen(compile e) を停止(全長 lenR(rgen))まで run で走らせると出力=[eval e]
+(def run_fwd_sim_halt
+  (forall (e Expr) (Eq List (rout (run (lenR (rgen (compile e))) (rgen (compile e)) rinit)) (cons (eval e) nil)))
+  (lambda (e Expr)
+    (trans List
+      (rout (run (lenR (rgen (compile e))) (rgen (compile e)) rinit))
+      (rout (step1 (rapp (linpart (compile e)) (rcons RHlt rnil)) (srun (linpart (compile e)) rinit)))
+      (cons (eval e) nil)
+      (cong RState List (lambda (t RState) (rout t))
+        (run (lenR (rgen (compile e))) (rgen (compile e)) rinit)
+        (step1 (rapp (linpart (compile e)) (rcons RHlt rnil)) (srun (linpart (compile e)) rinit))
+        (trans RState
+          (run (lenR (rgen (compile e))) (rgen (compile e)) rinit)
+          (run (S (lenR (linpart (compile e)))) (rgen (compile e)) rinit)
+          (step1 (rapp (linpart (compile e)) (rcons RHlt rnil)) (srun (linpart (compile e)) rinit))
+          (cong Nat RState (lambda (f Nat) (run f (rgen (compile e)) rinit))
+            (lenR (rgen (compile e))) (S (lenR (linpart (compile e)))) (lenR_rgen_eq (compile e)))
+          (trans RState
+            (run (S (lenR (linpart (compile e)))) (rgen (compile e)) rinit)
+            (run (S (lenR (linpart (compile e)))) (rapp (linpart (compile e)) (rcons RHlt rnil)) rinit)
+            (step1 (rapp (linpart (compile e)) (rcons RHlt rnil)) (srun (linpart (compile e)) rinit))
+            (cong RProg RState (lambda (p RProg) (run (S (lenR (linpart (compile e)))) p rinit))
+              (rgen (compile e)) (rapp (linpart (compile e)) (rcons RHlt rnil)) (rgen_eq (compile e)))
+            (trans RState
+              (run (S (lenR (linpart (compile e)))) (rapp (linpart (compile e)) (rcons RHlt rnil)) rinit)
+              (run (S O) (rapp (linpart (compile e)) (rcons RHlt rnil))
+                   (run (lenR (linpart (compile e))) (rapp (linpart (compile e)) (rcons RHlt rnil)) rinit))
+              (step1 (rapp (linpart (compile e)) (rcons RHlt rnil)) (srun (linpart (compile e)) rinit))
+              (trans RState
+                (run (S (lenR (linpart (compile e)))) (rapp (linpart (compile e)) (rcons RHlt rnil)) rinit)
+                (run (plus (lenR (linpart (compile e))) (S O)) (rapp (linpart (compile e)) (rcons RHlt rnil)) rinit)
+                (run (S O) (rapp (linpart (compile e)) (rcons RHlt rnil))
+                     (run (lenR (linpart (compile e))) (rapp (linpart (compile e)) (rcons RHlt rnil)) rinit))
+                (cong Nat RState (lambda (f Nat) (run f (rapp (linpart (compile e)) (rcons RHlt rnil)) rinit))
+                  (S (lenR (linpart (compile e)))) (plus (lenR (linpart (compile e))) (S O))
+                  (eq_sym Nat (plus (lenR (linpart (compile e))) (S O)) (S (lenR (linpart (compile e))))
+                    (plus_1r (lenR (linpart (compile e))))))
+                (run_add (lenR (linpart (compile e))) (S O) (rapp (linpart (compile e)) (rcons RHlt rnil)) rinit))
+              (cong RState RState
+                (lambda (w RState) (run (S O) (rapp (linpart (compile e)) (rcons RHlt rnil)) w))
+                (run (lenR (linpart (compile e))) (rapp (linpart (compile e)) (rcons RHlt rnil)) rinit)
+                (srun (linpart (compile e)) rinit)
+                (bridge (linpart (compile e)) rnil (rcons RHlt rnil)
+                  (lambda (_ Nat) O) (lambda (_ Nat) O) nil (linear_linpart (compile e))))))))
+      (trans List
+        (rout (step1 (rapp (linpart (compile e)) (rcons RHlt rnil)) (srun (linpart (compile e)) rinit)))
+        (rout (srun (linpart (compile e)) rinit))
+        (cons (eval e) nil)
+        (step1_out_rhlt (rapp (linpart (compile e)) (rcons RHlt rnil)) (srun (linpart (compile e)) rinit)
+          (trans RI
+            (fetch (rapp (linpart (compile e)) (rcons RHlt rnil)) (rpc (srun (linpart (compile e)) rinit)))
+            (fetch (rapp (linpart (compile e)) (rcons RHlt rnil)) (lenR (linpart (compile e))))
+            RHlt
+            (cong Nat RI (lambda (k Nat) (fetch (rapp (linpart (compile e)) (rcons RHlt rnil)) k))
+              (rpc (srun (linpart (compile e)) rinit)) (lenR (linpart (compile e)))
+              (srun_pc (linpart (compile e)) rinit (linear_linpart (compile e))))
+            (fetch_rapp_at0 (linpart (compile e)) (rcons RHlt rnil))))
+        (trans List
+          (rout (srun (linpart (compile e)) rinit))
+          (rout (srun (rgen (compile e)) rinit))
+          (cons (eval e) nil)
+          (eq_sym List
+            (rout (srun (rgen (compile e)) rinit))
+            (rout (srun (linpart (compile e)) rinit))
+            (trans List
+              (rout (srun (rgen (compile e)) rinit))
+              (rout (sstep RHlt (srun (linpart (compile e)) rinit)))
+              (rout (srun (linpart (compile e)) rinit))
+              (cong RState List (lambda (t RState) (rout t))
+                (srun (rgen (compile e)) rinit)
+                (sstep RHlt (srun (linpart (compile e)) rinit))
+                (trans RState
+                  (srun (rgen (compile e)) rinit)
+                  (srun (rapp (linpart (compile e)) (rcons RHlt rnil)) rinit)
+                  (sstep RHlt (srun (linpart (compile e)) rinit))
+                  (cong RProg RState (lambda (p RProg) (srun p rinit))
+                    (rgen (compile e)) (rapp (linpart (compile e)) (rcons RHlt rnil)) (rgen_eq (compile e)))
+                  (srun_app (linpart (compile e)) (rcons RHlt rnil) rinit)))
+              (rout_sstep_hlt (srun (linpart (compile e)) rinit))))
+          (risc_fwd_sim e))))))

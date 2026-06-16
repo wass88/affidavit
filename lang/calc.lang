@@ -1,0 +1,17 @@
+; calc — adder を第二の演算子(乗算)まで拡張した言語。
+; フレームワーク(意味論→コンパイラ→証明→実機)が adder 専用でないことの実証。
+; 構文: Expr = Lit Nat | Add Expr Expr | Mul Expr Expr
+(inductive Expr 0
+  (Lit (n Nat))
+  (Add (a Expr) (b Expr))
+  (Mul (a Expr) (b Expr)))
+
+; 意味論: + は plus、* は times
+(def eval (-> Expr Nat)
+  (lambda (e Expr)
+    (Expr_rec
+      (lambda (_ Expr) Nat)
+      (lambda (n Nat) n)
+      (lambda ((a Expr) (b Expr) (ihA Nat) (ihB Nat)) (plus ihA ihB))
+      (lambda ((a Expr) (b Expr) (ihA Nat) (ihB Nat)) (times ihA ihB))
+      e)))

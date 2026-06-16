@@ -1,0 +1,75 @@
+; Layer0 RISC レベル ∀ forward simulation へ向けた骨格補題(段1)。
+;
+; 任意 e の RISC レベル forward simulation を信頼境界内(CIC)の定理にする計画の土台。
+; ここで証明するのはすべて関数外延性(funext)を要さない構造/Nat 帰納の補題で、
+; 「pc 連接補題」(fetch の rapp 連接)と「fuel 加法性」という背骨を与える。
+;
+; 設計判断(方針): RISC モデルのメモリ/レジスタは Nat→Nat なので、スニペット実行後の
+; 状態同士を Eq RState で等値証明するには funext が要る(カーネルに無い=本質的な壁)。
+; よって最終ゴールは観測値 Eq Nat (rrun … = eval) とし、不変量も get mem addr = value という
+; Nat 等式で表す(特定セルだけ読むので funext 不要)。本ファイルはその Nat/構造帰納の核を与える。
+;
+; arith.lang / risc.lang の上にロードする。
+
+; --- プログラム長(pc 算術の基準)---
+
+(def lenR (-> RProg Nat)
+  (lambda (p RProg)
+    (RProg_rec (lambda (_ RProg) Nat)
+      O
+      (lambda ((i RI) (r RProg) (ih Nat)) (S ih))
+      p)))
+
+; --- fuel 加法性: a+b 回 run = a 回 run してから b 回 run ---
+; run は左から 1 ステップずつ進める(run (S k) p s = run k p (step1 p s))。
+; plus は第1引数で再帰(plus O b = b, plus (S k) b = S (plus k b))。
+; よって run (plus a b) p s = run b p (run a p s) が a の Nat 帰納で従う。
+(def run_add
+  (forall (a Nat) (forall (b Nat) (forall (p RProg) (forall (s RState)
+    (Eq RState (run (plus a b) p s) (run b p (run a p s)))))))
+  (lambda (a Nat)
+    (Nat_rec
+      (lambda (a Nat) (forall (b Nat) (forall (p RProg) (forall (s RState)
+        (Eq RState (run (plus a b) p s) (run b p (run a p s)))))))
+      ; base a=O: plus O b = b, run O p s = s → 両辺 run b p s
+      (lambda ((b Nat) (p RProg) (s RState)) (refl RState (run b p s)))
+      ; step a=S k: plus (S k) b = S (plus k b), run (S k) = step してから run k
+      (lambda ((k Nat)
+               (ih (forall (b Nat) (forall (p RProg) (forall (s RState)
+                     (Eq RState (run (plus k b) p s) (run b p (run k p s))))))))
+        (lambda ((b Nat) (p RProg) (s RState))
+          (ih b p (step1 p s))))
+      a)))
+
+; --- pc 連接補題(核): rapp の上位側 fetch ---
+; fetch (rapp a b) (lenR a + k) = fetch b k。
+; rapp a b は a の命令の後に b を連ねる。pc が lenR a 以上に来たら b 側を読む。
+; a の RProg 構造帰納:
+;   rnil:  rapp rnil b = b, lenR rnil = O, plus O k = k → 両辺 fetch b k
+;   rcons: rapp (rcons i r) b = rcons i (rapp r b), pc = S(...) は fetch が ih へ落ちる
+(def fetch_rapp_hi
+  (forall (a RProg) (forall (b RProg) (forall (k Nat)
+    (Eq RI (fetch (rapp a b) (plus (lenR a) k)) (fetch b k)))))
+  (lambda (a RProg)
+    (RProg_rec
+      (lambda (a RProg) (forall (b RProg) (forall (k Nat)
+        (Eq RI (fetch (rapp a b) (plus (lenR a) k)) (fetch b k)))))
+      (lambda ((b RProg) (k Nat)) (refl RI (fetch b k)))
+      (lambda ((i RI) (r RProg)
+               (ih (forall (b RProg) (forall (k Nat)
+                     (Eq RI (fetch (rapp r b) (plus (lenR r) k)) (fetch b k))))))
+        (lambda ((b RProg) (k Nat)) (ih b k)))
+      a)))
+
+; --- メモリの非書込みセルは不変 ---
+; eqb a b = false なら get (upd M a v) b = M b。
+; get (upd M a v) b = iteN (eqb a b) v (M b) を eqb a b ↦ false で書き換えると M b。
+; get_upd_same(同番地)と対になる。両者で 1 命令の効果がメモリ上で完全に決まる。
+(def get_upd_other
+  (forall (M (-> Nat Nat)) (forall (a Nat) (forall (b Nat) (forall (v Nat)
+    (-> (Eq Bool (eqb a b) false) (Eq Nat (get (upd M a v) b) (M b)))))))
+  (lambda ((M (-> Nat Nat)) (a Nat) (b Nat) (v Nat) (h (Eq Bool (eqb a b) false)))
+    (cong Bool Nat
+      (lambda (c Bool) (iteN c v (M b)))
+      (eqb a b) false
+      h)))

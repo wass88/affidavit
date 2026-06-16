@@ -1,0 +1,62 @@
+; small-step 操作的意味論(システム標準機械)。DECISIONS R7 の small-step 版。
+;
+; big-step の run'(コード全体を一度に走らせる)に対し、ここでは
+; スタックマシンを「1 命令ずつ」進める small-step 関係を関数 step で与え、
+; n ステップ反復 nsteps と、両者の一致(forward simulation)を証明する。
+
+; 設定: 残りコード × スタック
+(inductive Config 0
+  (conf (code ICode) (stk List)))
+
+; 1 ステップ: 先頭命令を 1 つ実行して残りコードへ進む。空コードは停留(最終)。
+(def step (-> Config Config)
+  (lambda (c Config)
+    (Config_rec
+      (lambda (_ Config) Config)
+      (lambda ((code ICode) (stk List))
+        (ICode_rec
+          (lambda (_ ICode) Config)
+          (conf inil stk)
+          (lambda ((i Instr) (r ICode) (ih Config)) (conf r (exec i stk)))
+          code))
+      c)))
+
+; コード長(= 停止までに要するステップ数)
+(def codelen (-> ICode Nat)
+  (lambda (c ICode)
+    (ICode_rec
+      (lambda (_ ICode) Nat)
+      O
+      (lambda ((i Instr) (r ICode) (ih Nat)) (S ih))
+      c)))
+
+; step を n 回反復
+(def nsteps (-> Nat (-> Config Config))
+  (lambda (n Nat)
+    (Nat_rec
+      (lambda (_ Nat) (-> Config Config))
+      (lambda (c Config) c)
+      (lambda ((k Nat) (ih (-> Config Config)))
+        (lambda (c Config) (ih (step c))))
+      n)))
+
+; ★ small-step ⇔ big-step(forward simulation の核): コードを codelen 回ステップすると、
+;   ちょうど「空コード・スタック = run' c s」の最終設定に到達する。ICode 構造帰納。
+;   inil:  0 ステップで停留(両辺 conf inil s)→ refl
+;   icons: 1 ステップ進めて残り r を帰納法の仮定で処理(残りはすべて定義的簡約)
+(def sstep_run
+  (forall (c ICode)
+    (forall (s List)
+      (Eq Config (nsteps (codelen c) (conf c s)) (conf inil (run' c s)))))
+  (lambda (c ICode)
+    (ICode_rec
+      (lambda (c ICode)
+        (forall (s List)
+          (Eq Config (nsteps (codelen c) (conf c s)) (conf inil (run' c s)))))
+      (lambda (s List) (refl Config (conf inil s)))
+      (lambda ((i Instr) (r ICode)
+               (ih (forall (s List)
+                     (Eq Config (nsteps (codelen r) (conf r s)) (conf inil (run' r s)))))
+               (s List))
+        (ih (exec i s)))
+      c)))

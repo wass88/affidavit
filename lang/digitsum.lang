@@ -1,0 +1,194 @@
+; ============================================================================
+;  問題: 「\d\d を読み取って和を出力する」
+;
+;  このプロジェクトは全体が esolang である ―― プログラムをいきなり走らせることは
+;  できない。問題ごとに「最適な言語」を定義し、その言語に (1) 意味(陽な仕様)、
+;  (2) コンパイラ、(3) コンパイラが仕様に沿うという証明 を与えて、はじめて実行できる。
+;
+;  本ファイル1本で、その全工程を「\d\d の和」問題について完結させる:
+;    ① 言語     Pat  …… 「入力先頭から数字を読む / 二つの値を足す」だけの最小言語
+;    ② 陽な仕様 peval/spec …… 構造的インタプリタ(= この言語の意味の定義)
+;    ③ コンパイラ compile …… Pat を平坦なスタックコード TProg へ落とす(本物の lowering)
+;    ④ 適合証明 compile_correct / run_correct …… ∀ 前方シミュレーション(funext 不要)
+;    ⑤ 問題への適合 digitSum_spec …… 「\d\d の和」= 二桁の数字値の和、を ∀ で証明
+;    ⑥ 実行     exec_*  …… ③④⑤ が揃って初めて許される反射実行(出力を refl で確定)
+;
+;  依存は標準環境 base_env(prelude)のみ: Nat/O/S/plus・List/nil/cons/head・
+;  Eq/refl/cong/trans と再帰子 Nat_rec/List_rec。残り(pred/monus/ltl)は本ファイルで定義。
+;  入力は数字文字の ASCII コード列(List Nat)。'0'..'9' = 48..57、数字値 = code − 48。
+; ============================================================================
+
+; ---- 補助(本ファイル内で完結)----
+(def pred (-> Nat Nat)
+  (lambda (n Nat)
+    (Nat_rec (lambda (_ Nat) Nat) O (lambda ((k Nat) (_ Nat)) k) n)))
+
+; 切り捨て減算 m - n(数字値変換 code-48 に使う)。
+(def monus (-> Nat (-> Nat Nat))
+  (lambda ((m Nat) (n Nat))
+    (Nat_rec (lambda (_ Nat) Nat) m (lambda ((k Nat) (ih Nat)) (pred ih)) n)))
+
+; List の先頭を落とす(入力の消費・スタックの pop)。
+(def ltl (-> List List)
+  (lambda (l List)
+    (List_rec (lambda (_ List) List) nil (lambda ((h Nat) (t List) (ih List)) t) l)))
+
+; ============================================================================
+;  実行状態 State = (スタック, 入力)。スタックは Nat の List(先頭が天面)。
+; ============================================================================
+(inductive State 0 (st (stk List) (inp List)))
+(def getStk (-> State List)
+  (lambda (s State) (State_rec (lambda (_ State) List) (lambda ((k List) (i List)) k) s)))
+(def getInp (-> State List)
+  (lambda (s State) (State_rec (lambda (_ State) List) (lambda ((k List) (i List)) i) s)))
+
+; 状態に対する二つの基本作用(仕様側・実装側で共有 → 適合が定義簡約で噛み合う)。
+;   readDigit : 入力先頭の文字 c を数字値 (c-48) にしてスタックへ積み、入力を1つ消費。
+;   addTop    : スタック上位2値 a(天面) b(2番目) を取り、b+a を積む。
+(def readDigit (-> State State)
+  (lambda (s State)
+    (st (cons (monus (head (getInp s)) 48) (getStk s)) (ltl (getInp s)))))
+(def addTop (-> State State)
+  (lambda (s State)
+    (st (cons (plus (head (ltl (getStk s))) (head (getStk s))) (ltl (ltl (getStk s))))
+        (getInp s))))
+
+; ============================================================================
+;  ① 言語 Pat ―― 「\d\d の和」問題に最適化した最小言語
+;     pDigit    : 数字を1つ読む
+;     pAdd a b  : a を読み、続けて b を読み、二つの値を足す
+;  例: 「\d\d の和」= (pAdd pDigit pDigit)。一般に \d\d\d… の和も書ける(=言語である)。
+; ============================================================================
+(inductive Pat 0
+  (pDigit)
+  (pAdd (a Pat) (b Pat)))
+
+; ② 陽な仕様 ―― Pat を State 上で直接解釈する構造的インタプリタ(= 意味の定義)。
+(def peval (-> Pat (-> State State))
+  (lambda (p Pat)
+    (Pat_rec (lambda (_ Pat) (-> State State))
+      readDigit                                                       ; pDigit
+      (lambda ((a Pat) (b Pat) (iha (-> State State)) (ihb (-> State State)))
+        (lambda (s State) (addTop (ihb (iha s)))))                    ; pAdd
+      p)))
+
+; ============================================================================
+;  ③ コンパイル先 ―― 平坦なスタックマシン(命令列)。これが「実行する機械」。
+; ============================================================================
+(inductive TI 0 (tRead) (tAdd))
+(inductive TProg 0 (tnil) (tcons (i TI) (r TProg)))
+
+; 1命令の作用。readDigit/addTop を再利用(仕様と同じ作用 = 適合の核)。
+(def texec1 (-> TI (-> State State))
+  (lambda (i TI) (TI_rec (lambda (_ TI) (-> State State)) readDigit addTop i)))
+
+; 命令列の実行(TProg 構造再帰・fuel 不要)。
+(def texec (-> TProg (-> State State))
+  (lambda (p TProg)
+    (TProg_rec (lambda (_ TProg) (-> State State))
+      (lambda (s State) s)
+      (lambda ((i TI) (r TProg) (ih (-> State State)))
+        (lambda (s State) (ih (texec1 i s))))
+      p)))
+
+; コンパイラ(継続渡しのワンパス・コード生成器)。compile p k = 「p を実行してから k」。
+;   pDigit  → tRead :: k
+;   pAdd a b→ compile a (compile b (tAdd :: k))
+(def compile (-> Pat (-> TProg TProg))
+  (lambda (p Pat)
+    (Pat_rec (lambda (_ Pat) (-> TProg TProg))
+      (lambda (k TProg) (tcons tRead k))                              ; pDigit
+      (lambda ((a Pat) (b Pat) (iha (-> TProg TProg)) (ihb (-> TProg TProg)))
+        (lambda (k TProg) (iha (ihb (tcons tAdd k)))))                ; pAdd
+      p)))
+
+; ============================================================================
+;  ④ 適合証明 ―― ∀ 前方シミュレーション。コンパイル後の実行は陽な仕様と常に一致。
+;     compile_correct : ∀ p k s. Eq State (texec (compile p k) s) (texec k (peval p s))
+;  Pat 構造帰納。pDigit は定義簡約で両辺一致(refl)、pAdd は IH を trans 2段で接続。
+;  funext は不要(State は単一構成子、作用 readDigit/addTop を仕様・実装で共有)。
+; ============================================================================
+(def compile_correct
+  (forall (p Pat) (forall (k TProg) (forall (s State)
+    (Eq State (texec (compile p k) s) (texec k (peval p s))))))
+  (lambda (p Pat)
+    (Pat_rec
+      (lambda (p Pat)
+        (forall (k TProg) (forall (s State)
+          (Eq State (texec (compile p k) s) (texec k (peval p s))))))
+      ; pDigit: texec (tRead::k) s = texec k (readDigit s) = texec k (peval pDigit s)
+      (lambda ((k TProg) (s State))
+        (refl State (texec k (readDigit s))))
+      ; pAdd a b
+      (lambda ((a Pat) (b Pat)
+               (iha (forall (k TProg) (forall (s State)
+                      (Eq State (texec (compile a k) s) (texec k (peval a s))))))
+               (ihb (forall (k TProg) (forall (s State)
+                      (Eq State (texec (compile b k) s) (texec k (peval b s)))))))
+        (lambda ((k TProg) (s State))
+          (trans State
+            (texec (compile a (compile b (tcons tAdd k))) s)
+            (texec (compile b (tcons tAdd k)) (peval a s))
+            (texec (tcons tAdd k) (peval b (peval a s)))
+            (iha (compile b (tcons tAdd k)) s)
+            (ihb (tcons tAdd k) (peval a s)))))
+      p)))
+
+; ============================================================================
+;  トップレベル実行と仕様。run = コンパイルして空状態から走らせ、出力(天面)を読む。
+;     run  p inp = head (getStk (texec  (compile p tnil) (st nil inp)))   ← 実装
+;     spec p inp = head (getStk (peval  p               (st nil inp)))   ← 仕様
+;  run_correct : ∀ p inp. Eq Nat (run p inp) (spec p inp)   ← ④の系(head∘getStk を cong)
+; ============================================================================
+(def initState (-> List State) (lambda (inp List) (st nil inp)))
+
+(def run (-> Pat (-> List Nat))
+  (lambda ((p Pat) (inp List)) (head (getStk (texec (compile p tnil) (initState inp))))))
+(def spec (-> Pat (-> List Nat))
+  (lambda ((p Pat) (inp List)) (head (getStk (peval p (initState inp))))))
+
+(def run_correct
+  (forall (p Pat) (forall (inp List) (Eq Nat (run p inp) (spec p inp))))
+  (lambda ((p Pat) (inp List))
+    (cong State Nat
+      (lambda (s State) (head (getStk s)))
+      (texec (compile p tnil) (initState inp))
+      (peval p (initState inp))
+      (compile_correct p tnil (initState inp)))))
+
+; ============================================================================
+;  ⑤ 問題「\d\d の和」を、この言語の一語で書き、問題定義への適合を ∀ で証明する。
+;     digitSum := pAdd pDigit pDigit
+;     digitSum_spec : ∀ c0 c1 rest.
+;        run digitSum (c0 :: c1 :: rest) = (c0 - 48) + (c1 - 48)
+;     = 「先頭2文字を数字として読み、その和を出力する」という問題の陽な定義に、
+;        コンパイル後の実行が常に一致する(run_correct の系。spec 側が定義簡約で和になる)。
+; ============================================================================
+(def digitSum Pat (pAdd pDigit pDigit))
+
+(def digitSum_spec
+  (forall (c0 Nat) (forall (c1 Nat) (forall (rest List)
+    (Eq Nat (run digitSum (cons c0 (cons c1 rest)))
+            (plus (monus c0 48) (monus c1 48))))))
+  (lambda ((c0 Nat) (c1 Nat) (rest List))
+    (run_correct digitSum (cons c0 (cons c1 rest)))))
+
+; ============================================================================
+;  ⑥ 実行 ―― ①〜⑤ が揃って初めて許される反射実行。出力を refl で確定(= 検査済み)。
+;  入力は数字文字の ASCII: '0'=48 … '9'=57。
+; ============================================================================
+; "27" → '2'(50) '7'(55) → 2 + 7 = 9
+(def exec_27 (Eq Nat (run digitSum (cons 50 (cons 55 nil))) 9)
+  (refl Nat 9))
+; "85" → '8'(56) '5'(53) → 8 + 5 = 13
+(def exec_85 (Eq Nat (run digitSum (cons 56 (cons 53 nil))) 13)
+  (refl Nat 13))
+; "09" → '0'(48) '9'(57) → 0 + 9 = 9(境界)
+(def exec_09 (Eq Nat (run digitSum (cons 48 (cons 57 nil))) 9)
+  (refl Nat 9))
+
+; この言語が「一つのプログラム」ではなく言語であることの確認: \d\d\d の和も書ける。
+; "123" → 1 + 2 + 3 = 6
+(def digitSum3 Pat (pAdd pDigit (pAdd pDigit pDigit)))
+(def exec_123 (Eq Nat (run digitSum3 (cons 49 (cons 50 (cons 51 nil)))) 6)
+  (refl Nat 6))

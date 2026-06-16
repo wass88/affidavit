@@ -1,0 +1,288 @@
+; 命令ごと forward simulation 補題。構造的実行器 srun が 1 スニペットを実行すると、
+; メモリ–スタック不変量 stkmem が「スタック機械の exec が施す変換」と整合して保たれる。
+;
+; これが ∀ RISC forward simulation の帰納ステップの中身。push を完遂し手法を実証する。
+; 各 srun はカーネルが eqb/iteN/get を計算して具体状態へ簡約する(レジスタ番地の区別は
+; リテラルの計算で自動、メモリ番地の区別だけ frame 補題=natcmp の梯子が要る)。
+;
+; risc_sim.lang / risc_frame.lang / natcmp.lang の上にロードする。
+
+; 状態アクセサ
+(def rmem (-> RState (-> Nat Nat))
+  (lambda (s RState)
+    (RState_rec (lambda (_ RState) (-> Nat Nat))
+      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (hlt Bool)) mem)
+      s)))
+
+(def rregs (-> RState (-> Nat Nat))
+  (lambda (s RState)
+    (RState_rec (lambda (_ RState) (-> Nat Nat))
+      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (hlt Bool)) regs)
+      s)))
+
+; ★ push の simulation:
+;   srun (snip (push n)) は mem を upd mem sp n に、sp を plus sp 1 (= S sp) にする。
+;   よって新メモリ・新 sp の下で不変量が cons n stk について成立する。
+;   sp ≥ 1(= lt (pred sp) sp)が frame の前提に要る(push 自身は底に触れない)。
+(def sim_push
+  (forall (regs (-> Nat Nat)) (forall (mem (-> Nat Nat)) (forall (pc Nat)
+    (forall (out List) (forall (hlt Bool) (forall (n Nat) (forall (stk List)
+      (-> (Eq Bool (lt (pred (get regs O)) (get regs O)) true)
+      (-> (Eq Bool (stkmem mem stk (get regs O)) true)
+          (Eq Bool
+            (stkmem (rmem (srun (snip (push n)) (st regs mem pc out hlt)))
+                    (cons n stk)
+                    (get (rregs (srun (snip (push n)) (st regs mem pc out hlt))) O))
+            true))))))))))
+  (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (hlt Bool) (n Nat) (stk List))
+    (lambda ((hpos (Eq Bool (lt (pred (get regs O)) (get regs O)) true))
+             (precond (Eq Bool (stkmem mem stk (get regs O)) true)))
+      ; 目標 sp' = plus (get regs O)(S O) を plus_1r で S (get regs O) へ書換えてから証明。
+      (J Nat (S (get regs O))
+        (lambda ((w Nat) (_ (Eq Nat (S (get regs O)) w)))
+          (Eq Bool (stkmem (upd mem (get regs O) n) (cons n stk) w) true))
+        ; --- P(S (get regs O)): ここでは pred(S sp)=sp となり全簡約される ---
+        (trans Bool
+          (and (eqb (get (upd mem (get regs O) n) (get regs O)) n)
+               (stkmem (upd mem (get regs O) n) stk (get regs O)))
+          (and true
+               (stkmem (upd mem (get regs O) n) stk (get regs O)))
+          true
+          ; step1: 先頭 eqb を true へ(get_upd_same + eqb_refl)
+          (cong Bool Bool
+            (lambda (b Bool) (and b (stkmem (upd mem (get regs O) n) stk (get regs O))))
+            (eqb (get (upd mem (get regs O) n) (get regs O)) n) true
+            (trans Bool
+              (eqb (get (upd mem (get regs O) n) (get regs O)) n)
+              (eqb n n)
+              true
+              (cong Nat Bool (lambda (z Nat) (eqb z n))
+                (get (upd mem (get regs O) n) (get regs O)) n
+                (get_upd_same mem (get regs O) n))
+              (eqb_refl n)))
+          ; step2: 残りスタックは frame で不変 → precond((and true Y) ≡ Y)
+          (trans Bool
+            (stkmem (upd mem (get regs O) n) stk (get regs O))
+            (stkmem mem stk (get regs O))
+            true
+            (stkmem_frame mem (get regs O) n stk (get regs O) hpos)
+            precond))
+        (plus (get regs O) (S O))
+        (eq_sym Nat (plus (get regs O) (S O)) (S (get regs O)) (plus_1r (get regs O)))))))
+
+; ★ addop の simulation(8 命令)。スタック上位2つ b,a を pop して a+b を push。
+;   srun は mem を upd mem P (plus (mem P)(mem Q)) に、sp を plus P 1 (= S P) にする
+;   (P=pred(pred sp), Q=pred sp)。precond から mem Q=b, mem P=a を eqb_eq で取り出し、
+;   先頭セルは get_upd_same、残り rest は frame(P≥1 を lt_pred_self で)で処理。
+(def sim_addop
+  (forall (regs (-> Nat Nat)) (forall (mem (-> Nat Nat)) (forall (pc Nat)
+    (forall (out List) (forall (hlt Bool) (forall (b Nat) (forall (a Nat) (forall (rest List)
+      (-> (Eq Bool (leb (S O) (pred (pred (get regs O)))) true)
+      (-> (Eq Bool (stkmem mem (cons b (cons a rest)) (get regs O)) true)
+          (Eq Bool
+            (stkmem (rmem (srun (snip addop) (st regs mem pc out hlt)))
+                    (cons (plus a b) rest)
+                    (get (rregs (srun (snip addop) (st regs mem pc out hlt))) O))
+            true)))))))))))
+  (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (hlt Bool) (b Nat) (a Nat) (rest List))
+    (lambda ((hlo (Eq Bool (leb (S O) (pred (pred (get regs O)))) true))
+             (precond (Eq Bool (stkmem mem (cons b (cons a rest)) (get regs O)) true)))
+      (J Nat (S (pred (pred (get regs O))))
+        (lambda ((w Nat) (_ (Eq Nat (S (pred (pred (get regs O)))) w)))
+          (Eq Bool
+            (stkmem (upd mem (pred (pred (get regs O)))
+                         (plus (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                    (cons (plus a b) rest) w)
+            true))
+        ; BASE: w = S P
+        (trans Bool
+          (and (eqb (get (upd mem (pred (pred (get regs O)))
+                              (plus (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                         (pred (pred (get regs O))))
+                    (plus a b))
+               (stkmem (upd mem (pred (pred (get regs O)))
+                            (plus (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                       rest (pred (pred (get regs O)))))
+          (and true
+               (stkmem (upd mem (pred (pred (get regs O)))
+                            (plus (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                       rest (pred (pred (get regs O)))))
+          true
+          ; step1: 先頭セル = plus a b
+          (cong Bool Bool
+            (lambda (z Bool)
+              (and z (stkmem (upd mem (pred (pred (get regs O)))
+                                  (plus (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                             rest (pred (pred (get regs O))))))
+            (eqb (get (upd mem (pred (pred (get regs O)))
+                           (plus (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                      (pred (pred (get regs O))))
+                 (plus a b))
+            true
+            (trans Bool
+              (eqb (get (upd mem (pred (pred (get regs O)))
+                             (plus (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                        (pred (pred (get regs O))))
+                   (plus a b))
+              (eqb (plus a b) (plus a b))
+              true
+              (cong Nat Bool (lambda (z Nat) (eqb z (plus a b)))
+                (get (upd mem (pred (pred (get regs O)))
+                          (plus (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                     (pred (pred (get regs O))))
+                (plus a b)
+                ; TOPVAL: get_upd_same then VEQ
+                (trans Nat
+                  (get (upd mem (pred (pred (get regs O)))
+                            (plus (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                       (pred (pred (get regs O))))
+                  (plus (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O))))
+                  (plus a b)
+                  (get_upd_same mem (pred (pred (get regs O)))
+                    (plus (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                  ; VEQ: plus (mem P)(mem Q) = plus a b
+                  (trans Nat
+                    (plus (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O))))
+                    (plus a (get mem (pred (get regs O))))
+                    (plus a b)
+                    (cong Nat Nat (lambda (z Nat) (plus z (get mem (pred (get regs O)))))
+                      (get mem (pred (pred (get regs O)))) a
+                      (eqb_eq (get mem (pred (pred (get regs O)))) a
+                        (and_elim_l (eqb (get mem (pred (pred (get regs O)))) a)
+                                    (stkmem mem rest (pred (pred (get regs O))))
+                          (and_elim_r (eqb (get mem (pred (get regs O))) b)
+                                      (stkmem mem (cons a rest) (pred (get regs O)))
+                            precond))))
+                    (cong Nat Nat (lambda (z Nat) (plus a z))
+                      (get mem (pred (get regs O))) b
+                      (eqb_eq (get mem (pred (get regs O))) b
+                        (and_elim_l (eqb (get mem (pred (get regs O))) b)
+                                    (stkmem mem (cons a rest) (pred (get regs O)))
+                          precond))))))
+              (eqb_refl (plus a b))))
+          ; step2: rest は frame で不変
+          (trans Bool
+            (stkmem (upd mem (pred (pred (get regs O)))
+                         (plus (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                    rest (pred (pred (get regs O))))
+            (stkmem mem rest (pred (pred (get regs O))))
+            true
+            (stkmem_frame mem (pred (pred (get regs O)))
+              (plus (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O))))
+              rest (pred (pred (get regs O)))
+              (lt_pred_self (pred (pred (get regs O))) hlo))
+            (and_elim_r (eqb (get mem (pred (pred (get regs O)))) a)
+                        (stkmem mem rest (pred (pred (get regs O))))
+              (and_elim_r (eqb (get mem (pred (get regs O))) b)
+                          (stkmem mem (cons a rest) (pred (get regs O)))
+                precond))))
+        (plus (pred (pred (get regs O))) (S O))
+        (eq_sym Nat (plus (pred (pred (get regs O))) (S O)) (S (pred (pred (get regs O))))
+          (plus_1r (pred (pred (get regs O)))))))))
+
+(def sim_mulop
+  (forall (regs (-> Nat Nat)) (forall (mem (-> Nat Nat)) (forall (pc Nat)
+    (forall (out List) (forall (hlt Bool) (forall (b Nat) (forall (a Nat) (forall (rest List)
+      (-> (Eq Bool (leb (S O) (pred (pred (get regs O)))) true)
+      (-> (Eq Bool (stkmem mem (cons b (cons a rest)) (get regs O)) true)
+          (Eq Bool
+            (stkmem (rmem (srun (snip mulop) (st regs mem pc out hlt)))
+                    (cons (times a b) rest)
+                    (get (rregs (srun (snip mulop) (st regs mem pc out hlt))) O))
+            true)))))))))))
+  (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (hlt Bool) (b Nat) (a Nat) (rest List))
+    (lambda ((hlo (Eq Bool (leb (S O) (pred (pred (get regs O)))) true))
+             (precond (Eq Bool (stkmem mem (cons b (cons a rest)) (get regs O)) true)))
+      (J Nat (S (pred (pred (get regs O))))
+        (lambda ((w Nat) (_ (Eq Nat (S (pred (pred (get regs O)))) w)))
+          (Eq Bool
+            (stkmem (upd mem (pred (pred (get regs O)))
+                         (times (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                    (cons (times a b) rest) w)
+            true))
+        ; BASE: w = S P
+        (trans Bool
+          (and (eqb (get (upd mem (pred (pred (get regs O)))
+                              (times (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                         (pred (pred (get regs O))))
+                    (times a b))
+               (stkmem (upd mem (pred (pred (get regs O)))
+                            (times (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                       rest (pred (pred (get regs O)))))
+          (and true
+               (stkmem (upd mem (pred (pred (get regs O)))
+                            (times (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                       rest (pred (pred (get regs O)))))
+          true
+          ; step1: 先頭セル = times a b
+          (cong Bool Bool
+            (lambda (z Bool)
+              (and z (stkmem (upd mem (pred (pred (get regs O)))
+                                  (times (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                             rest (pred (pred (get regs O))))))
+            (eqb (get (upd mem (pred (pred (get regs O)))
+                           (times (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                      (pred (pred (get regs O))))
+                 (times a b))
+            true
+            (trans Bool
+              (eqb (get (upd mem (pred (pred (get regs O)))
+                             (times (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                        (pred (pred (get regs O))))
+                   (times a b))
+              (eqb (times a b) (times a b))
+              true
+              (cong Nat Bool (lambda (z Nat) (eqb z (times a b)))
+                (get (upd mem (pred (pred (get regs O)))
+                          (times (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                     (pred (pred (get regs O))))
+                (times a b)
+                ; TOPVAL: get_upd_same then VEQ
+                (trans Nat
+                  (get (upd mem (pred (pred (get regs O)))
+                            (times (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                       (pred (pred (get regs O))))
+                  (times (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O))))
+                  (times a b)
+                  (get_upd_same mem (pred (pred (get regs O)))
+                    (times (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                  ; VEQ: times (mem P)(mem Q) = times a b
+                  (trans Nat
+                    (times (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O))))
+                    (times a (get mem (pred (get regs O))))
+                    (times a b)
+                    (cong Nat Nat (lambda (z Nat) (times z (get mem (pred (get regs O)))))
+                      (get mem (pred (pred (get regs O)))) a
+                      (eqb_eq (get mem (pred (pred (get regs O)))) a
+                        (and_elim_l (eqb (get mem (pred (pred (get regs O)))) a)
+                                    (stkmem mem rest (pred (pred (get regs O))))
+                          (and_elim_r (eqb (get mem (pred (get regs O))) b)
+                                      (stkmem mem (cons a rest) (pred (get regs O)))
+                            precond))))
+                    (cong Nat Nat (lambda (z Nat) (times a z))
+                      (get mem (pred (get regs O))) b
+                      (eqb_eq (get mem (pred (get regs O))) b
+                        (and_elim_l (eqb (get mem (pred (get regs O))) b)
+                                    (stkmem mem (cons a rest) (pred (get regs O)))
+                          precond))))))
+              (eqb_refl (times a b))))
+          ; step2: rest は frame で不変
+          (trans Bool
+            (stkmem (upd mem (pred (pred (get regs O)))
+                         (times (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O)))))
+                    rest (pred (pred (get regs O))))
+            (stkmem mem rest (pred (pred (get regs O))))
+            true
+            (stkmem_frame mem (pred (pred (get regs O)))
+              (times (get mem (pred (pred (get regs O)))) (get mem (pred (get regs O))))
+              rest (pred (pred (get regs O)))
+              (lt_pred_self (pred (pred (get regs O))) hlo))
+            (and_elim_r (eqb (get mem (pred (pred (get regs O)))) a)
+                        (stkmem mem rest (pred (pred (get regs O))))
+              (and_elim_r (eqb (get mem (pred (get regs O))) b)
+                          (stkmem mem (cons a rest) (pred (get regs O)))
+                precond))))
+        (plus (pred (pred (get regs O))) (S O))
+        (eq_sym Nat (plus (pred (pred (get regs O))) (S O)) (S (pred (pred (get regs O))))
+          (plus_1r (pred (pred (get regs O)))))))))
+
