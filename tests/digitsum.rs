@@ -39,7 +39,7 @@ fn pipeline_is_complete_and_verified() {
         env.get("compile_correct").is_some(),
         "∀ p k s. texec(compile p k) = texec k (peval p) — 前方シミュレーション"
     );
-    assert!(env.get("run_correct").is_some(), "∀ p inp. run = spec");
+    assert!(env.get("correct").is_some(), "∀ p inp. run = spec (correct)");
     // ⑤ 問題への適合: run digitSum (c0::c1::_) = (c0-48)+(c1-48)
     assert!(
         env.get("digitSum_spec").is_some(),

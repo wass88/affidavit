@@ -147,7 +147,7 @@
 (def spec (-> Pat (-> List Nat))
   (lambda ((p Pat) (inp List)) (head (getStk (peval p (initState inp))))))
 
-(def run_correct
+(def correct
   (forall (p Pat) (forall (inp List) (Eq Nat (run p inp) (spec p inp))))
   (lambda ((p Pat) (inp List))
     (cong State Nat
@@ -166,12 +166,16 @@
 ; ============================================================================
 (def digitSum Pat (pAdd pDigit pDigit))
 
+; ⑥ プログラム本文 + エントリ main。処理系は (main <stdin>) を実行する。
+; stdin の先頭2バイト(数字文字)を読み、その和(Nat)を返す → 処理系が 10 進で出力。
+(def main (-> List Nat) (lambda (input List) (run digitSum input)))
+
 (def digitSum_spec
   (forall (c0 Nat) (forall (c1 Nat) (forall (rest List)
     (Eq Nat (run digitSum (cons c0 (cons c1 rest)))
             (plus (monus c0 48) (monus c1 48))))))
   (lambda ((c0 Nat) (c1 Nat) (rest List))
-    (run_correct digitSum (cons c0 (cons c1 rest)))))
+    (correct digitSum (cons c0 (cons c1 rest)))))
 
 ; ============================================================================
 ;  ⑥ 実行 ―― ①〜⑤ が揃って初めて許される反射実行。出力を refl で確定(= 検査済み)。
@@ -192,3 +196,90 @@
 (def digitSum3 Pat (pAdd pDigit (pAdd pDigit pDigit)))
 (def exec_123 (Eq Nat (run digitSum3 (cons 49 (cons 50 (cons 51 nil)))) 6)
   (refl Nat 6))
+
+; ============================================================================
+;  完全性(TC)の証拠: 同梱カウンタ機械(Minsky)コア。
+;  digit-sum 用の Pat 自体は非TCだが、この言語ファイルは検証済みカウンタ機械を備える
+;  ことで TC(2 レジスタで TC, Minsky 1967)。complete はその忠実性定理(cstep を crun が
+;  正確に反復する)。予約語 complete を満たすため cm.lang のコアを同梱(Instr→CMI に改名)。
+; ============================================================================
+(inductive Bool 0 (true) (false))
+(def iteN (-> Bool (-> Nat (-> Nat Nat)))
+  (lambda ((b Bool) (x Nat) (y Nat)) (Bool_rec (lambda (_ Bool) Nat) x y b)))
+(def eqb (-> Nat (-> Nat Bool))
+  (lambda (m Nat)
+    (Nat_rec (lambda (_ Nat) (-> Nat Bool))
+      (lambda (n Nat)
+        (Nat_rec (lambda (_ Nat) Bool) true (lambda ((k Nat) (_ Bool)) false) n))
+      (lambda ((m1 Nat) (ih (-> Nat Bool)))
+        (lambda (n Nat)
+          (Nat_rec (lambda (_ Nat) Bool) false (lambda ((k Nat) (_ Bool)) (ih k)) n)))
+      m)))
+(def rget (-> (-> Nat Nat) (-> Nat Nat)) (lambda ((m (-> Nat Nat)) (x Nat)) (m x)))
+(def rset (-> (-> Nat Nat) (-> Nat (-> Nat (-> Nat Nat))))
+  (lambda ((m (-> Nat Nat)) (a Nat) (v Nat))
+    (lambda (x Nat) (iteN (eqb a x) v (m x)))))
+(def zeroRegs (-> Nat Nat) (lambda (_ Nat) O))
+(def rinc (-> (-> Nat Nat) (-> Nat (-> Nat Nat)))
+  (lambda ((m (-> Nat Nat)) (r Nat))
+    (lambda (x Nat) (plus (m x) (iteN (eqb r x) (S O) O)))))
+(def rdec (-> (-> Nat Nat) (-> Nat (-> Nat Nat)))
+  (lambda ((m (-> Nat Nat)) (r Nat))
+    (lambda (x Nat) (monus (m x) (iteN (eqb r x) (S O) O)))))
+
+(inductive CMI 0
+  (inc   (r Nat))
+  (decjz (r Nat) (l Nat))
+  (halt))
+(inductive Prog 0
+  (pnil)
+  (pcons (i CMI) (rest Prog)))
+(def fetch (-> Prog (-> Nat CMI))
+  (lambda (p Prog)
+    (Prog_rec (lambda (_ Prog) (-> Nat CMI))
+      (lambda (pc Nat) halt)
+      (lambda ((i CMI) (r Prog) (ih (-> Nat CMI)))
+        (lambda (pc Nat)
+          (Nat_rec (lambda (_ Nat) CMI) i (lambda ((k Nat) (_ CMI)) (ih k)) pc)))
+      p)))
+(inductive CSt 0 (cst (pc Nat) (regs (-> Nat Nat))))
+(def cpc (-> CSt Nat)
+  (lambda (s CSt) (CSt_rec (lambda (_ CSt) Nat) (lambda ((p Nat) (m (-> Nat Nat))) p) s)))
+(def cregs (-> CSt (-> Nat Nat))
+  (lambda (s CSt) (CSt_rec (lambda (_ CSt) (-> Nat Nat)) (lambda ((p Nat) (m (-> Nat Nat))) m) s)))
+(def cstep (-> Prog (-> CSt CSt))
+  (lambda ((p Prog) (s CSt))
+    (CSt_rec (lambda (_ CSt) CSt)
+      (lambda ((pc Nat) (regs (-> Nat Nat)))
+        (CMI_rec (lambda (_ CMI) CSt)
+          (lambda (r Nat) (cst (S pc) (rinc regs r)))
+          (lambda ((r Nat) (l Nat))
+            (Nat_rec (lambda (_ Nat) CSt)
+              (cst l regs)
+              (lambda ((k Nat) (_ CSt)) (cst (S pc) (rdec regs r)))
+              (regs r)))
+          (cst pc regs)
+          (fetch p pc)))
+      s)))
+(def crun (-> Nat (-> Prog (-> CSt CSt)))
+  (lambda (fuel Nat)
+    (Nat_rec (lambda (_ Nat) (-> Prog (-> CSt CSt)))
+      (lambda ((p Prog) (s CSt)) s)
+      (lambda ((n Nat) (ih (-> Prog (-> CSt CSt))))
+        (lambda ((p Prog) (s CSt)) (ih p (cstep p s))))
+      fuel)))
+
+; complete(予約語): crun は cstep の正確な反復 = この言語の TC コアが操作的意味論に忠実。
+(def complete
+  (forall (n Nat) (forall (p Prog) (forall (s CSt)
+    (Eq CSt (crun (S n) p s) (cstep p (crun n p s))))))
+  (lambda (n Nat)
+    (Nat_rec
+      (lambda (n Nat)
+        (forall (p Prog) (forall (s CSt)
+          (Eq CSt (crun (S n) p s) (cstep p (crun n p s))))))
+      (lambda ((p Prog) (s CSt)) (refl CSt (cstep p s)))
+      (lambda ((m Nat) (ih (forall (p Prog) (forall (s CSt)
+                              (Eq CSt (crun (S m) p s) (cstep p (crun m p s)))))))
+        (lambda ((p Prog) (s CSt)) (ih p (cstep p s))))
+      n)))

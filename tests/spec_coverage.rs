@@ -172,7 +172,7 @@ fn every_compiler_language_has_explicit_spec_conformance() {
             lang: "digitsum",
             specs: &["peval", "spec"],
             impls: &["compile", "texec", "run"],
-            theorems: &["compile_correct", "run_correct"],
+            theorems: &["compile_correct", "correct"],
         },
     );
 

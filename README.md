@@ -8,17 +8,45 @@ compiler-proof: `言語を定義 → 意味論を定義 → コンパイラを�
 
 難解さの核は **ブートストラップの強制** と **コンパイラ正当性の形式的証明**。
 
-## 言語を書く人が書くもの(本質)
+---
+
+## 言語を書く人が書く6つ
 
 1. **言語定義** — 構文を `inductive` で。
 2. **意味** — 構造的インタプリタ(=仕様)を `_rec` で。ループは fuel(`Nat_rec`)。
 3. **コンパイラ** — 構文を下位ターゲットへ落とす関数。
 4. **正当性証明** — 「コンパイル後の実行 = 仕様」の ∀ 定理(`refl`/`cong`/`trans`、状態の `Eq` は避け観測値で)。
-5. **完全性証明** — `cm`(2カウンタ機械)を自言語へ還元する ∀ 証明(汎用言語のみ。雛形 `lang/cmrisc.lang`)。
-6. **プログラム本文** — 定義した言語で書いた実際のプログラム(AST 型の `def`。例 `(def digitSum Pat (pAdd pDigit pDigit))`)。
+5. **完全性証明** — `cm`(2カウンタ機械)を自言語へ還元する ∀ 証明(汎用言語のみ。雛形 `cmrisc.lang`)。
+6. **プログラム本文 + `main`** — 定義した言語で書いた実プログラム(AST 型の `def`。例 `(def digitSum Pat (pAdd pDigit pDigit))`)と、エントリ `main : List Nat → (List Nat | Nat)`。
 
-①〜⑥を `lang/<名前>.lang` 1 ファイルに書く(雛形は `lang/digitsum.lang`)。実行は処理系の責務:
-`cargo run -- eval lang/<名前>.lang -- "<項>"`(例: `… -- "(run digitSum (cons 51 (cons 52 nil)))"` → 7)。
+→ 実行は処理系の責務(既定動作): `printf '<入力>' | cargo run -- lang/<名前>.lang`。処理系は `(main <stdin>)` だけを実行する(任意項は受けない)。雛形は `lang/digitsum.lang`。
+
+---
+
+## 予約語と run の契約
+
+処理系は言語に **4つの予約語** を要求する。これらが揃って(= カーネル型検査を通って)初めて
+`run` できる。実行経路は `(main <stdin>)` 固定で、任意項は受け付けない(言語バイパスを封じる)。
+
+| 予約語 | 役割 | チェック |
+|--------|------|----------|
+| `main` | エントリ。stdin(`List Nat`=バイト列)に適用される | `main : List Nat → (List Nat \| Nat)` が存在 |
+| `spec` | 陽な仕様(言語の意味そのもの) | 存在 |
+| `correct` | コンパイラ正当性。**「問題が解けるか」ではなく「コンパイラが `spec` を正しく実装しているか」** | `Eq` 型の定理で、型が `spec` を参照 |
+| `complete` | 完全性(チューリング完全)。`cm`(2カウンタ機械)からの還元 | `Eq` 型の定理で、型が `crun`/`cstep` を参照 |
+
+```sh
+# 既定 = 実行。4契約をすべて満たさなければ拒否。
+printf '34' | cargo run -- --prelude lang/digitsum.lang   # → 7
+# 検証モード(実行しない): 各契約を ✓/✗ で報告
+cargo run -- verify --prelude lang/digitsum.lang
+#   ✓ main / ✓ spec / ✓ correct / ✓ complete  → run 可能
+```
+
+- 出力整形: `main` の結果が `Nat` なら 10 進、`List Nat` なら生バイトを stdout へ。
+- 基底は RISC が既定。prelude のみで足りる言語は `--prelude`(自動フォールバックはしない)。
+- ロード=全 `def` の型検査なので、`correct`/`complete` を書いていれば実行前に必ず検証される。
+  「ロードが通った時点で証明は正しい」が成立する。
 
 ---
 
@@ -125,10 +153,13 @@ cargo run -- native 2*3+4*5      # メタコンパイラ経由で実機 Layer0 V
 cargo run -- bootstrap 9*9       # Layer0 上で動くメタコンパイラで機械語化して実行 → [81]
 cargo run -- risc 2*3+4*5        # カーネル内 codegen(rgen)の出力を実機 VM で実行 → [26]
 cargo run -- asm <file.s>        # 生 Layer0 アセンブリを実行
-# 言語本文(定義+コンパイラ+証明)を読み込み、項を正規化して実行(実行は処理系の責務)
-cargo run -- eval lang/digitsum.lang -- "(run digitSum (cons 50 (cons 55 nil)))"   # → 9
-cargo run -- eval --risc lang/bf.lang -- "(bfeval 60 60 src3 nil)"                  # → [6]
-cargo run -- eval --risc lang/imp.lang -- "(get (seval 40 demoProg zeroMem) 1)"     # → 6
+
+# === 既定動作 = 言語の main を stdin に適用し stdout へ(実行経路は (main <stdin>) 固定)===
+# run の要件 = 予約語の契約をすべて満たすこと:
+#   main(エントリ) / spec(仕様) / correct(コンパイラ=spec, Eq型) / complete(cm 還元, Eq型)
+printf '34' | cargo run -- --prelude lang/digitsum.lang   # → 7(4契約をすべて満たすので実行)
+cargo run -- verify --prelude lang/digitsum.lang          # → main/spec/correct/complete を ✓/✗ 報告
+# `run`/`load`/`native`/`bootstrap`/`risc` は固定ゴールの証明検査つき検証モード(オプション)
 ```
 
 `run`/`load` は「コンパイラ正当性 `∀e. run ⟦e⟧ = eval e` の証明がカーネルを通って初めて」実行される。
