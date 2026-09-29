@@ -51,7 +51,9 @@ docker:
 zip:
     #!/usr/bin/env bash
     set -euo pipefail
-    if grep -rIl -i -E 'wass|yamaguti|/Users/' {{entry_files}} | grep -v -E '^(authors.markdown|justfile)$'; then
+    # 作者を特定する語は .anon-deny(1 行 1 パターン、git にも zip にも入れない)に置く
+    test -s .anon-deny || { echo "missing .anon-deny (patterns naming the author)" >&2; exit 1; }
+    if grep -rIl -i -E -f .anon-deny {{entry_files}} | grep -v -x 'authors.markdown'; then
         echo "identifying information found (only authors.markdown may name the author)" >&2
         exit 1
     fi

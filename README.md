@@ -21,6 +21,8 @@
 
 Affidavit は、この二つを証明として提出させ、小さな証明カーネルで検査してから、はじめてプログラムを実行する処理系である。決まったプログラミング言語は持たない。言語もユーザーが持ち込む。
 
+affidavit(宣誓供述書)は公証人の前で宣誓して書く文書である。ここでは何ものも、自分が主張どおりに動くことをカーネルが検査できる形で宣誓するまで走らない。言語はコンパイラについて、解答は課題について宣誓する。同梱の言語名も法律の見立てに揃えてある。他の宣誓すべての土台になる **Notary**(公証人)と、その上に書き足す **Codicil**(遺言の補足書)である。
+
 **言語について、ユーザーが用意するもの:**
 
 - 構文と意味(仕様)。意味はインタプリタとして書く
@@ -40,6 +42,8 @@ Affidavit は、この二つを証明として提出させ、小さな証明カ�
               (forall (x Nat) (Eq Nat (count x (rev (oOut o))) (count x inp))))))))  ; どの値も入力と同じ回数だけ現れる
 ```
 
+バイト 0 を除くのは、機械が入力の終わりで 0 を読むので、入力中の 0 と終わりを区別できないからにすぎない。`rev` があるのは、観測の出力テープが新しい値を先頭に持つからである。
+
 **解答は、プログラムと、その命題がすべての入力で成り立つことの証明の組である。**
 
 **Affidavit がすること:**
@@ -48,8 +52,6 @@ Affidavit は、この二つを証明として提出させ、小さな証明カ�
 2. すべての証明を型検査し、決められた名前(`spec`、`compiler`、`satisfaction`、`complete`、`solution` など)の型が、枠組みの固定した命題と正確に一致するかを確かめる。公理と再定義は受け付けない。
 3. 言語の証明と解答の証明を組み合わせて、肝心の命題を導く。コンパイル結果を機械で走らせると、課題を満たす。
 4. すべて通ればコンパイル結果を VM で実行する。通らなければ何も走らせない。
-
-**信用する必要があるもの**は、証明カーネルと 14 命令の VM だけである。言語、コンパイラ、証明、課題、解答はすべて入力で、実行のたびに検査される。
 
 **同梱物:**
 
@@ -63,7 +65,7 @@ Affidavit は、この二つを証明として提出させ、小さな証明カ�
   - 入力で与えた n までの FizzBuzz(ループについての帰納法で、すべての n について証明)
   - 上のソート(Codicil の計数ソート。プログラム約 20 行、証明約 1,000 行)
 - 拒否される例が二つ。
-  - `tasks/echo_hack.notary.af` は先頭 8 バイトしか写さない。`hello` も `abc` も空入力も通り、正しい解答の証明を一字一句写して添えてある。カーネルは、ループ不変条件がこのプログラムでは成り立たないことを見つける。
+  - `tasks/echo_hack.notary.af` は先頭 8 バイトしか写さない。`hello` も `abc` も空入力も通るが、`hello world!` には `hello wo` と答えるので、このプログラムについて課題の命題は単に偽であり、どんな証明も存在しえない。正しい解答の証明を一字一句写して添えてある。カーネルは、ループ不変条件がこのプログラムでは成り立たないことを見つける。
   - `examples/bad_compiler.impl.af` は、Notary のコンパイラの 1 語だけを変えて、引き算を足し算にコンパイルする。Notary の証明をそのまま添えてある。カーネルは偽の補題を見つけ、何も走らせない。
 
 ```sh
@@ -72,11 +74,18 @@ affidavit task tasks/echo.task.af lang/notary  tasks/echo_hack.notary.af  # REJE
 printf 27 | affidavit lang/notary/spec.af examples/bad_compiler.impl.af lang/notary/proof.af examples/digitsum.prog.af  # REJECTED
 ```
 
+## Affidavit で書くということ
+
+プログラムは簡単な方である。Notary の echo は 5 文で、証明はさらに 40 行ほど。計数ソートは Codicil で約 20 行、それがソートすることの証明はカーネル項で約 1,000 行ある。タクティクも穴埋めも自動化もなく、書き換えはすべて `J` から組んだ `cong` と `trans` の連鎖として手で書く。Notary のコンパイラは約 70 行、その正しさの証明は 1,400 行を超える。hello world を走らせるたびに、そのすべてが検査し直される。
+
+証明が通らなければ、返ってくるのは食い違った二つのカーネル項で、変数は de Bruijn 番号である。エラーメッセージはそれで全部だ。
+
 ## 実行・検証
 
 Ubuntu 24.04 では current stable Rust を導入してから実行する。
 
 ```sh
+curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y && . "$HOME/.cargo/env"
 cargo build --release
 B=target/release/affidavit
 
@@ -227,14 +236,14 @@ Codicil の式と I/O は Notary と同じ(`assign`・`store`・`read`・`write`
 | `sat_prog`, `sat_obs`, `sat_from_sim` | 進行、観測の一致、`sim` と `notary.satisfaction` から Codicil の `Sat` を組み立てる |
 | `cpl_minstr`, `cpl_disp`, `cpl_step`, `cpl_go`, `complete` | Minsky の 1 歩 = `while 1` の 1 周、n 歩へ持ち上げて `Complete` |
 
-## 信頼境界と実機境界
+## カーネルと実機
 
-論理的な信頼基盤は次の二つだけである。
+- `src/kernel/`: 帰納型、再帰子、等式除去、β/δ/ι 簡約、型検査を持つ CIC の小断片。宇宙レベルの後者が `u32` を溢れる項(`(Sort 4294967295)` の型)は拒否する。溢れて `Sort0` に戻ると Type:Type になるため。
+- `src/reg/`: 14 命令 RISC VM。`lang/machine.lang` の `exec1` / `step1` と命令ごとに対応する。
 
-1. `src/kernel/`: 帰納型、再帰子、等式除去、β/δ/ι 簡約、型検査を持つ CIC の小断片。
-2. `src/reg/`: 14 命令 RISC VM。`lang/machine.lang` の `exec1` / `step1` と命令ごとに対応する。
+言語・コンパイラ・証明・課題・解答はすべて入力で、読み込みのたびに検査する。ローダと契約検査は読み込み順と予約語を強制する。
 
-言語・コンパイラ・証明・課題・解答はすべてユーザー入力で、読み込みのたびに検査する。ローダと契約検査は読み込み順と予約語を強制するだけで、仮定を足さない。
+拒否時のカーネルのエラーは項を 1 行 160 文字で切り詰めて表示する。`AFFIDAVIT_FULL_ERRORS=1` で全文。
 
 `src/kernel/term.rs` は App ノードの自由変数上界を非公開 `Fv` としてキャッシュし、`shift` / `subst` は上界が cutoff 以下の部分木を共有する。テストは 20,000 個の生成項で素朴な実装と照合する。
 
@@ -250,9 +259,9 @@ just verify
 just zip
 ```
 
-release test は unit test 5 本と end-to-end test 17 本。Notary と Codicil の契約、各例の実機出力、課題 echo・sum・FizzBuzz・入力 n までの FizzBuzz・ソートの解答(echo は Notary と Codicil)、テストだけ通すハックの拒否、課題の書き換えの拒否、偽のコンパイラの拒否、公理・再定義・機械を参照する `spec` の拒否、カーネルで評価した `spec` と実機の一致を含む。
+release test は unit test 5 本と end-to-end test 18 本。Notary と Codicil の契約、各例の実機出力、課題 echo・sum・FizzBuzz・入力 n までの FizzBuzz・ソートの解答(echo は Notary と Codicil)、テストだけ通すハックの拒否、課題の書き換えの拒否、偽のコンパイラの拒否、公理・再定義・機械を参照する `spec`・宇宙レベルの溢れの拒否、カーネルで評価した `spec` と実機の一致を含む。
 
-`just zip` は応募物全体(`authors.markdown` を除く)に作者を特定する情報がないことを確かめてから `entry.zip` を作る。作者情報は `authors.markdown` だけに置く。
+`just zip` は応募物全体(`authors.markdown` を除く)に作者を特定する情報がないことを確かめてから `entry.zip` を作る。作者情報は `authors.markdown` だけに置く。検出する語は `.anon-deny`(1 行 1 パターン、git にも zip にも入れない)に置く。
 
 ## 構成
 

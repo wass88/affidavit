@@ -17,7 +17,11 @@ pub fn infer(env: &Env, ctx: &mut Vec<Term>, t: &Term) -> Tc<Term> {
             }
             Ok(ctx[n - 1 - k].shift((*k + 1) as isize, 0))
         }
-        Term::Sort(u) => Ok(Term::Sort(u + 1)),
+        // 溢れて 0 に戻ると Sort(u32::MAX) : Sort0 となり Type:Type(Girard の矛盾)に落ちる。
+        Term::Sort(u) => u
+            .checked_add(1)
+            .map(Term::Sort)
+            .ok_or_else(|| format!("universe level {} has no successor", u)),
         Term::Const(name) => env
             .type_of_const(name)
             .ok_or_else(|| format!("unknown constant `{}`", name)),

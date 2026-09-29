@@ -19,6 +19,8 @@ Two things, neither of which a test case can answer.
 
 Affidavit is a system that asks for both of these as proofs, checks them with a small proof kernel, and only then runs the program. It has no built-in programming language: you bring the language too.
 
+An affidavit is a statement sworn before a notary. Here nothing runs until it has sworn, in a form the kernel can check, that it does what it claims: the language swears to its compiler, the solution swears to the task. The bundled languages keep the legal theme: **Notary**, the one every other oath rests on, and **Codicil**, an amendment written on top of it.
+
 **For a language, you provide:**
 
 - its syntax and its meaning (the specification), written as an interpreter;
@@ -38,6 +40,8 @@ Affidavit is a system that asks for both of these as proofs, checks them with a 
               (forall (x Nat) (Eq Nat (count x (rev (oOut o))) (count x inp))))))))  ; each value as often as in the input
 ```
 
+The byte 0 is left out only because the machine reads 0 at the end of input, so a 0 inside the input could not be told apart from its end. `rev` is there because the observed output tape keeps the newest value first.
+
 **A solution is a program together with a proof** that the proposition holds for every input.
 
 **Affidavit then:**
@@ -47,8 +51,6 @@ Affidavit is a system that asks for both of these as proofs, checks them with a 
 3. combines the language's proof with the solution's proof into the statement that matters: the compiled program, running on the machine, satisfies the task;
 4. runs the compiled program on the VM if everything checks, and runs nothing otherwise.
 
-**What must be trusted** is only the proof kernel and the 14-instruction VM. Every language, compiler, proof, task and solution is input, checked on every run.
-
 **What is bundled:**
 
 - two languages:
@@ -56,7 +58,7 @@ Affidavit is a system that asks for both of these as proofs, checks them with a 
   - **Codicil**, with `when` and `while`, which is translated into Notary and proves its own correctness from Notary's;
 - five tasks with solutions: echo, sum, FizzBuzz, FizzBuzz up to an input `n` (proved for every `n` by induction over the loop), and the sort above (a counting sort in Codicil, about 20 lines of program and 1,000 lines of proof);
 - two programs that are rejected:
-  - `tasks/echo_hack.notary.af` copies only the first eight bytes. It passes `hello`, `abc` and the empty input, and it comes with the correct solution's proof copied word for word. The kernel finds that the loop invariant does not hold for it;
+  - `tasks/echo_hack.notary.af` copies only the first eight bytes. It passes `hello`, `abc` and the empty input, but on `hello world!` it prints `hello wo`, so the task is simply false for it and no proof of any kind can exist. It comes with the correct solution's proof copied word for word, and the kernel finds that the loop invariant does not hold for it;
   - `examples/bad_compiler.impl.af` is Notary's compiler with one word changed, so subtraction is compiled to addition, and it comes with Notary's unchanged proof. The kernel finds the false lemma and runs nothing.
 
 ```sh
@@ -64,6 +66,12 @@ affidavit task tasks/sort.task.af lang/codicil tasks/sort.codicil.af      # SOLV
 affidavit task tasks/echo.task.af lang/notary  tasks/echo_hack.notary.af  # REJECTED
 printf 27 | affidavit lang/notary/spec.af examples/bad_compiler.impl.af lang/notary/proof.af examples/digitsum.prog.af  # REJECTED
 ```
+
+## What writing in Affidavit is like
+
+The program is the easy part. Echo in Notary is five statements; its proof is about forty more lines. The counting sort is about 20 lines of Codicil; the proof that it sorts is about 1,000 lines of kernel terms, written without tactics, holes or automation, in a lambda calculus where every rewrite is spelled out by hand as a chain of `cong` and `trans`, both built from `J`. Notary's compiler is about 70 lines, and the proof that it is correct is over 1,400. Every one of those lines is re-checked each time you run hello world.
+
+A rejected proof is answered with the two kernel terms that failed to match, in de Bruijn indices. That is the whole error message.
 
 ## Quick start
 
@@ -79,6 +87,7 @@ docker run -i --rm affidavit task tasks/echo.task.af lang/notary tasks/echo.nota
 On Ubuntu 24.04, install a current stable Rust toolchain, then:
 
 ```sh
+curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y && . "$HOME/.cargo/env"
 cargo build --release
 target/release/affidavit lang/notary examples/hello.prog.af < /dev/null
 ```
@@ -90,6 +99,8 @@ target/release/affidavit lang/notary examples/hello.prog.af < /dev/null
 | `affidavit task <task> <language> <solution>` | check the language's proofs, the solution's proof, and the derived machine-level theorem |
 
 `<language>` is a directory containing `spec.af`, `impl.af` and `proof.af`, or those three files given in order. Standard input bytes become the input tape; every output word is written to standard output as its low eight bits.
+
+Every run re-checks all the proofs before anything happens: about a second for a Notary program, a few seconds for Codicil, and about 15 seconds, silently, for `task` on the sort. Rejections print each kernel term cut to one line; set `AFFIDAVIT_FULL_ERRORS=1` to see them whole.
 
 ## Loading order is part of the rules
 
@@ -204,14 +215,12 @@ Program files may define ordinary kernel functions to build code, so string outp
 
 `examples/bad_compiler.impl.af` is Notary's compiler with one word changed: subtraction is compiled to addition. It is paired with Notary's unchanged specification and unchanged proof. The kernel catches the false lemma `exec_op` while loading, and nothing runs.
 
-## Trust boundary
+## Kernel and machine
 
-Only two things must be taken on trust:
+- `src/kernel/`: a small Calculus of Inductive Constructions fragment with inductive types, recursors, equality elimination, reduction and type checking.
+- `src/reg/`: a 14-instruction RISC VM, mirrored instruction for instruction by `lang/machine.lang`.
 
-1. `src/kernel/`: a small Calculus of Inductive Constructions fragment with inductive types, recursors, equality elimination, reduction and type checking.
-2. `src/reg/`: a 14-instruction RISC VM, mirrored instruction for instruction by `lang/machine.lang`.
-
-Languages, compilers, proofs, tasks and solutions are all user input, checked on every load. The loader and the contract checker enforce the loading order and the reserved words; they add no assumptions.
+Languages, compilers, proofs, tasks and solutions are all input, checked on every load. The loader and the contract checker enforce the loading order and the reserved words.
 
 Kernel numbers are unbounded; VM words are non-negative `i64`. `src/reflect.rs` refuses to run a compiled program whose constants do not fit, and the VM stops with `Overflow` rather than wrapping. On fuel exhaustion or overflow the runner reports failure and labels the output so far as a prefix.
 

@@ -115,6 +115,32 @@ fn load_files(task: Option<&Path>, files: &[PathBuf]) -> Result<Loaded, String> 
     })
 }
 
+/// カーネルのエラーは項をまるごと含み数 KB になる。各行を切り詰めて示す
+/// (AFFIDAVIT_FULL_ERRORS=1 で全文)。
+fn brief(e: &str) -> String {
+    const MAX: usize = 160;
+    if std::env::var_os("AFFIDAVIT_FULL_ERRORS").is_some() {
+        return e.to_string();
+    }
+    let mut cut = false;
+    let lines: Vec<String> = e
+        .lines()
+        .map(|l| {
+            if l.chars().count() <= MAX {
+                l.to_string()
+            } else {
+                cut = true;
+                l.chars().take(MAX).collect::<String>() + " …"
+            }
+        })
+        .collect();
+    let mut out = lines.join("\n");
+    if cut {
+        out.push_str("\n(terms truncated; set AFFIDAVIT_FULL_ERRORS=1 for the full message)");
+    }
+    out
+}
+
 fn report(items: &[Item]) {
     let note = |n: &str| match n {
         "main" => "the program, written in your language",
@@ -139,7 +165,7 @@ fn run(args: &[String]) -> ExitCode {
         Ok(x) => x,
         Err(e) => {
             eprintln!("REJECTED: a proof failed the kernel check. main was not run.");
-            eprintln!("{}", e);
+            eprintln!("{}", brief(&e));
             return ExitCode::FAILURE;
         }
     };
@@ -213,7 +239,7 @@ fn verify(args: &[String]) -> ExitCode {
     let l = match load_files(None, &expand(args)) {
         Ok(x) => x,
         Err(e) => {
-            eprintln!("✗ REJECTED (a proof failed the kernel check): {}", e);
+            eprintln!("✗ REJECTED (a proof failed the kernel check): {}", brief(&e));
             return ExitCode::FAILURE;
         }
     };
@@ -236,7 +262,7 @@ fn task(args: &[String]) -> ExitCode {
     let l = match load_files(Some(Path::new(&args[0])), &expand(&args[1..])) {
         Ok(x) => x,
         Err(e) => {
-            eprintln!("✗ REJECTED (a proof failed the kernel check): {}", e);
+            eprintln!("✗ REJECTED (a proof failed the kernel check): {}", brief(&e));
             return ExitCode::FAILURE;
         }
     };

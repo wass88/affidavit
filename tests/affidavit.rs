@@ -119,6 +119,13 @@ fn axioms_are_rejected() {
     assert!(err.contains("axiom `lie`"), "{err}");
 }
 
+/// 宇宙レベルの溢れ: Sort(u32::MAX) の型が Sort0 に戻ってはならない。
+#[test]
+fn universe_levels_do_not_wrap() {
+    let err = load_err(SPEC, &["(def big (Sort 0) (Sort 4294967295))"]);
+    assert!(err.contains("no successor"), "{err}");
+}
+
 /// ★ 抜け道 2: 正準命題や機械を定義し直す。
 #[test]
 fn redefinitions_are_rejected() {
