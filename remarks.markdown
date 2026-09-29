@@ -19,7 +19,7 @@ Two things, neither of which a test case can answer.
 
 Affidavit is a system that asks for both of these as proofs, checks them with a small proof kernel, and only then runs the program. It has no built-in programming language: you bring the language too.
 
-An affidavit is a statement sworn before a notary. Here nothing runs until it has sworn, in a form the kernel can check, that it does what it claims: the language swears to its compiler, the solution swears to the task. The bundled languages keep the legal theme: **Notary**, the one every other oath rests on, and **Codicil**, an amendment written on top of it.
+An affidavit is a statement sworn before a notary. Here nothing runs until it has sworn, in a form the kernel can check, that it does what it claims: the language swears to its compiler, the solution swears to the task.
 
 **For a language, you provide:**
 
