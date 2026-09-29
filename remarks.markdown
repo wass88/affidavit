@@ -2,7 +2,9 @@
 
 > Execution is not a right. It is a sworn statement, notarized by a proof kernel.
 
-In most languages you write a program and a compiler runs it.
+Every language asks you to trust it. You write a program, a compiler turns it into machine code,
+and you hope the two mean the same thing. Affidavit refuses to hope.
+
 In Affidavit there is no language to write programs in. You bring your own, and before a single
 program may run you must file an affidavit about it:
 
@@ -13,12 +15,20 @@ program may run you must file an affidavit about it:
 5. a **translation** of an arbitrary Minsky machine into your language,
 6. a sworn proof that the translation **reproduces every Minsky machine** (so your language is Turing complete).
 
-Only then does it accept a **program**. The kernel checks every statement on every run. If one of
-them is false, nothing runs.
+Only then does it accept a **program**. A small proof kernel checks every statement on every run.
+You cannot declare an axiom, you cannot redefine what must be proven, and you cannot choose your
+own target machine. If one statement is false, nothing runs. Not a warning, not a fallback:
+nothing.
 
-The bundled language is **Notary**: variables, arrays, arithmetic, `goto` and byte I/O. Its
-affidavit is 1,771 lines of S-expressions and 47 theorems. With it you can write FizzBuzz,
-a prime sieve, or a Brainfuck interpreter.
+This is not a thought experiment. The bundled language, **Notary**, is a real, if modest,
+programming language: variables, arrays, arithmetic, `goto` and byte I/O. Its compiler does real
+work. It expands each statement into a variable-length block of machine instructions, evaluates
+expressions in temporary registers, and resolves jump targets through an address table in a second
+pass. Its affidavit is 1,771 lines of S-expressions and 47 theorems, and the kernel accepts all of
+them. With it you can write FizzBuzz, a prime sieve, or a Brainfuck interpreter.
+
+The unreadable part of this language is not its programs. It is the paperwork you must complete
+before you are allowed to write one.
 
 ## Quick start
 
@@ -56,8 +66,10 @@ a few seconds, because every proof is checked again each time. That is how an af
 | `printf 27 \| affidavit examples/perjury.lang.af examples/digitsum.prog.af` | **REJECTED** |
 
 `perjury.lang.af` is `notary.lang.af` with **one word** changed: its compiler translates
-subtraction into addition. The author still attached the same affidavit. The kernel finds the lie
-in the lemma `exec_op`, and `main` never runs.
+subtraction into addition. The author still attached the same affidavit, the same 1,771 lines,
+the same promises. The kernel finds the lie in the lemma `exec_op`, and `main` never runs. This
+refusal is the heart of the language. Every other demo shows what Affidavit lets you do; this one
+shows what it will never let you do.
 
 Hello World in Brainfuck, run by a Brainfuck interpreter written in Notary, compiled by a compiler
 proven correct, on a machine the kernel models instruction by instruction:
@@ -156,3 +168,19 @@ Everything else (Notary, its meaning, its compiler and both proofs) is user code
 - `src/`: kernel, S-expression loader, contract checker, RISC VM, runner
 - `tests/affidavit.rs`: every demo, the rejections (perjury, `axiom`, redefinition, a machine-dependent
   `spec`), and a check that the kernel's own evaluation of `spec` agrees with the VM
+
+## Why
+
+Compilers are among the most trusted programs we have, and among the least questioned. Verified
+compilers exist, but they are monumental projects, built once, by experts, for one language.
+Affidavit turns that relationship upside down. Verification is not an achievement you may add
+later. It is the price of admission, charged to every language, every time, before the first
+instruction executes.
+
+Writing Notary's affidavit meant proving, by hand and without tactics, that a two-pass compiler
+with variable-length code blocks is faithful to a meaning that never mentions the machine. Every
+`goto`, every temporary register, and every address in the jump table had to be accounted for.
+Everything the kernel accepted, it accepted because it was true.
+
+I hope that when you run FizzBuzz and it takes a few seconds longer than you expect, you remember
+what those seconds are: a proof, checked again, on your behalf.
