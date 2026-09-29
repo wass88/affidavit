@@ -22,7 +22,20 @@
     (-> (Eq Bool (nonzero inp) true) (Eq Obs o (obs (rev inp) true)))))
 ```
 
-(0 を含まない入力なら、入力を順に書いて止まる)。FizzBuzz は `o = obs (rev fizzbuzz) true` で、`fizzbuzz` は各行を定義どおりに書き下した文字列である(`tasks/fizzbuzz.task.af`)。入力のある版「n まで FizzBuzz」は `o = obs (rev (lines (head inp))) true` で(`tasks/fizzbuzz_n.task.af`)、Codicil の解答はループについての帰納法で、判定器が試す数個の n ではなくすべての n について証明する。解答はプログラム、入力ごとの fuel、証明の組で、証明は「すべての入力で、その fuel 後の観測が task を満たす」ことを示す。課題ファイルはどの言語よりも先に読み込まれるので、同じ課題をどの言語で解いてもよい。言語の宣誓と合わせると、カーネルは同じ命題を、コンパイル結果を走らせた実機について導く。
+(0 を含まない入力なら、入力を順に書いて止まる)。FizzBuzz は `o = obs (rev fizzbuzz) true` で、`fizzbuzz` は各行を定義どおりに書き下した文字列である(`tasks/fizzbuzz.task.af`)。入力のある版「n まで FizzBuzz」は `o = obs (rev (lines (head inp))) true` で(`tasks/fizzbuzz_n.task.af`)、Codicil の解答はループについての帰納法で、判定器が試す数個の n ではなくすべての n について証明する。
+
+課題は答えを書かなくてもよい。ソート(`tasks/sort.task.af`)は「ソートとは何か」をそのまま書く。1..255 のバイト列なら、止まっていて、出力は昇順で、どの値も出力と入力に同じ回数だけ現れる。
+
+```lisp
+(def task (-> List (-> Obs Type0))
+  (lambda ((inp List) (o Obs))
+    (-> (Eq Bool (bytes inp) true)
+      (both (Eq Bool (oHalted o) true)
+        (both (Eq Bool (sorted (rev (oOut o))) true)
+              (forall (x Nat) (Eq Nat (count x (rev (oOut o))) (count x inp))))))))
+```
+
+どのアルゴリズムで答えてもよい。同梱の解答は Codicil の計数ソートで、出現回数の配列を使う二重の `while` と、三つの条件をすべての入力で満たすことの約 1,000 行の証明である。解答はプログラム、入力ごとの fuel、証明の組で、証明は「すべての入力で、その fuel 後の観測が task を満たす」ことを示す。課題ファイルはどの言語よりも先に読み込まれるので、同じ課題をどの言語で解いてもよい。言語の宣誓と合わせると、カーネルは同じ命題を、コンパイル結果を走らせた実機について導く。
 
 ```sh
 affidavit task tasks/echo.task.af lang/notary  tasks/echo.notary.af       # SOLVED
@@ -62,6 +75,8 @@ $B verify lang/codicil
 $B task tasks/sum.task.af lang/notary tasks/sum.notary.af
 $B task tasks/fizzbuzz.task.af lang/notary tasks/fizzbuzz.notary.af
 $B task tasks/fizzbuzz_n.task.af lang/codicil tasks/fizzbuzz_n.codicil.af   # 入力 n まで、すべての n で
+$B task tasks/sort.task.af lang/codicil tasks/sort.codicil.af               # ソート: 性質として
+printf sorting | $B lang/codicil examples/sort.codicil.af                    # ginorst
 printf '\017' | $B lang/codicil examples/fizzbuzz_n.codicil.af
 ```
 
@@ -218,7 +233,7 @@ just verify
 just zip
 ```
 
-release test は unit test 5 本と end-to-end test 17 本。Notary と Codicil の契約、各例の実機出力、課題 echo・sum・FizzBuzz・入力 n までの FizzBuzz の解答(echo は Notary と Codicil)、テストだけ通すハックの拒否、課題の書き換えの拒否、偽のコンパイラの拒否、公理・再定義・機械を参照する `spec` の拒否、カーネルで評価した `spec` と実機の一致を含む。
+release test は unit test 5 本と end-to-end test 17 本。Notary と Codicil の契約、各例の実機出力、課題 echo・sum・FizzBuzz・入力 n までの FizzBuzz・ソートの解答(echo は Notary と Codicil)、テストだけ通すハックの拒否、課題の書き換えの拒否、偽のコンパイラの拒否、公理・再定義・機械を参照する `spec` の拒否、カーネルで評価した `spec` と実機の一致を含む。
 
 `just zip` は応募物全体(`authors.markdown` を除く)に作者を特定する情報がないことを確かめてから `entry.zip` を作る。作者情報は `authors.markdown` だけに置く。
 

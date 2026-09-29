@@ -126,6 +126,7 @@
 <pre><code>(def task (-> List (-> Obs Type0))
   (lambda ((inp List) (o Obs))
     (-> (Eq Bool (nonzero inp) true) (Eq Obs o (obs (rev inp) true)))))</code></pre>
+<p>A task need not name the answer. Sorting is stated as what sorting <em>is</em>: the program halts, its output is ascending, and every value occurs in the output exactly as often as in the input. Any algorithm may answer; the bundled one is a counting sort in Codicil with a 1,000-line proof.</p>
 <p>A solution is a program, a fuel for each input, and a proof that for every input, the program's observation after that fuel satisfies <code>task</code>. The task is loaded before any language exists, so it can be solved in any language. The kernel then carries the same proposition over to the real machine running the compiled program.</p>
 
 <h2><span class="n">§3</span>Verdicts</h2>
@@ -179,7 +180,7 @@ the program's oath:
 <div class="stats">
   <div class="stat"><b>2</b><span>languages</span></div>
   <div class="stat"><b>128</b><span>checked theorems</span></div>
-  <div class="stat"><b>5</b><span>task solutions, proven for every input</span></div>
+  <div class="stat"><b>6</b><span>task solutions, proven for every input</span></div>
   <div class="stat"><b>14</b><span>RISC instructions</span></div>
   <div class="stat"><b>0</b><span>axioms</span></div>
 </div>

@@ -264,6 +264,8 @@ fn tasks_are_solved_for_every_input() {
     solve(include_str!("../tasks/fizzbuzz.task.af"), NOTARY, include_str!("../tasks/fizzbuzz.notary.af")).expect("fizzbuzz");
     // 入力で与えた n まで: すべての n について
     solve(include_str!("../tasks/fizzbuzz_n.task.af"), CODICIL, include_str!("../tasks/fizzbuzz_n.codicil.af")).expect("fizzbuzz_n");
+    // ソート: 正解の出力ではなく性質(止まる・昇順・各値の個数が同じ)
+    solve(include_str!("../tasks/sort.task.af"), CODICIL, include_str!("../tasks/sort.codicil.af")).expect("sort");
 }
 
 /// ★ テストケースのハック: 短い入力なら echo と同じ出力。だが全入力についての宣誓は通らない。
