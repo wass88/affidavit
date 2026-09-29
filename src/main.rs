@@ -34,6 +34,7 @@ fn main() -> ExitCode {
         }
         Some("verify") => verify(&args[1..]),
         Some("task") => task(&args[1..]),
+        Some("eval") => eval(&args[1..]),
         _ => run(&args),
     }
 }
@@ -264,4 +265,30 @@ fn task(args: &[String]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// 開発用: ファイルを読み込み、項を正規化して表示する(契約は検査しない)。
+///   affidavit eval <language> [files...] -- '<term>'
+fn eval(args: &[String]) -> ExitCode {
+    let Some(sep) = args.iter().position(|a| a == "--") else {
+        eprintln!("usage: affidavit eval <files...> -- '<term>'");
+        return ExitCode::FAILURE;
+    };
+    let l = match load_files(None, &expand(&args[..sep])) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("✗ {}", e);
+            return ExitCode::FAILURE;
+        }
+    };
+    for src in &args[sep + 1..] {
+        let t = affidavit::sexp::parse(src)
+            .and_then(|f| f.first().cloned().ok_or("empty term".to_string()))
+            .and_then(|s| affidavit::sexp::read_term(&s));
+        match t {
+            Ok(t) => println!("{}", affidavit::kernel::term::show(&normalize(&l.env, &t.lower()))),
+            Err(e) => eprintln!("✗ {}", e),
+        }
+    }
+    ExitCode::SUCCESS
 }

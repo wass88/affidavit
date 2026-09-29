@@ -23,9 +23,18 @@ demo: build
     printf 'notarized\n' | {{bin}} {{lang}} examples/cat.prog.af
     printf '{{bf_hello}}' | {{bin}} {{lang}} examples/bf.prog.af
     -printf 27 | {{bin}} lang/notary/spec.af examples/perjury.impl.af lang/notary/proof.af examples/digitsum.prog.af
+    {{bin}} lang/codicil examples/fizzbuzz.codicil.af < /dev/null | tail -5
+    {{bin}} lang/codicil examples/primes.codicil.af < /dev/null | tr '\n' ' '; echo
 
 verify: build
     {{bin}} verify {{lang}} examples/hello.prog.af
+    {{bin}} verify lang/codicil examples/primes.codicil.af
+
+# 課題: テストケースではなく、全入力についての証明で解く(ハックは拒否される)
+task: build
+    {{bin}} task tasks/echo.task.af lang/notary tasks/echo.notary.af
+    {{bin}} task tasks/sum.task.af lang/notary tasks/sum.notary.af
+    -{{bin}} task tasks/echo.task.af lang/notary tasks/echo_hack.notary.af
 
 docker:
     docker build -t affidavit .

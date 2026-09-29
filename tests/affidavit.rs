@@ -191,3 +191,86 @@ fn spec_agrees_with_the_machine() {
     let steps = napp(napp(napp(nconst("steps"), nat(8)), nconst("main")), list(&[50, 55]));
     assert!(nat_to_u64(&env, &steps.lower()).unwrap() >= 8);
 }
+
+// ---------------------------------------------------------------------------
+// Codicil: Notary を取り込み、その宣誓を引用して自分の宣誓を組み立てる
+// ---------------------------------------------------------------------------
+
+use affidavit::contract::{check_task, machine_theorem};
+use affidavit::meta::loader::{load, Job, Loaded};
+
+const NOTARY: [&str; 3] = [SPEC, IMPL, PROOF];
+
+/// `(import "../notary" notary)` の解決(テストでは埋め込んだ Notary を返す)。
+fn resolve(_from: &str, dir: &str) -> Result<Vec<(String, String)>, String> {
+    assert_eq!(dir, "../notary");
+    Ok(["spec.af", "impl.af", "proof.af"].iter().zip(NOTARY).map(|(n, s)| (n.to_string(), s.to_string())).collect())
+}
+
+fn load_job(task: Option<&str>, lang: [&str; 3], prog: &str) -> Result<Loaded, String> {
+    load(&Job {
+        task: task.map(|t| ("task", t)),
+        spec: ("spec", lang[0]),
+        rest: vec![("impl", lang[1]), ("proof", lang[2]), ("program", prog)],
+        resolve: &resolve,
+    })
+}
+
+const CODICIL: [&str; 3] = [
+    include_str!("../lang/codicil/spec.af"),
+    include_str!("../lang/codicil/impl.af"),
+    include_str!("../lang/codicil/proof.af"),
+];
+
+#[test]
+fn codicil_is_sworn_on_top_of_notary() {
+    let l = load_job(None, CODICIL, include_str!("../examples/primes.codicil.af")).expect("loads");
+    for it in check_contract(&l.env, &l.spec_names) {
+        assert!(it.ok, "`{}`: {}", it.name, it.why);
+    }
+    // Notary の宣誓は接頭辞付きで取り込まれている
+    assert!(l.env.get("notary.satisfaction").is_some());
+    let rp = normalize(&l.env, &napp(nconst("compiler"), nconst("main")).lower());
+    let code = reflect_rprog(&l.env, &rp).expect("RProg");
+    let mut vm = Vm::new(vec![]);
+    assert_eq!(vm.run(&code, 100_000_000), Halt::Hlt);
+    let out = String::from_utf8(vm.output.iter().map(|&w| w as u8).collect()).unwrap();
+    let want: String = (2..=100u32).filter(|n| (2..*n).all(|d| n % d != 0)).map(|n| format!("{}\n", n)).collect();
+    assert_eq!(out, want);
+}
+
+// ---------------------------------------------------------------------------
+// task: テストケースではなく、性質の証明
+// ---------------------------------------------------------------------------
+
+fn solve(task: &str, lang: [&str; 3], sol: &str) -> Result<(), String> {
+    let l = load_job(Some(task), lang, sol)?;
+    for it in check_contract(&l.env, &l.spec_names).iter().chain(check_task(&l.env, &l.spec_names, &l.task_names).iter()) {
+        if !it.ok {
+            return Err(format!("{}: {}", it.name, it.why));
+        }
+    }
+    machine_theorem(&l.env).map(|_| ())
+}
+
+#[test]
+fn tasks_are_solved_for_every_input() {
+    let echo = include_str!("../tasks/echo.task.af");
+    solve(echo, NOTARY, include_str!("../tasks/echo.notary.af")).expect("echo");
+    solve(include_str!("../tasks/sum.task.af"), NOTARY, include_str!("../tasks/sum.notary.af")).expect("sum");
+}
+
+/// ★ テストケースのハック: 短い入力なら echo と同じ出力。だが全入力についての宣誓は通らない。
+#[test]
+fn test_case_hacks_are_rejected() {
+    let err = solve(include_str!("../tasks/echo.task.af"), NOTARY, include_str!("../tasks/echo_hack.notary.af")).unwrap_err();
+    assert!(err.contains("echo_loop"), "{err}");
+}
+
+/// ★ 課題の性質を解答側で書き換えることはできない(課題ファイルが先に読み込まれる)。
+#[test]
+fn solutions_cannot_redefine_the_task() {
+    let sol = "(def post (-> List (-> List Bool)) (lambda ((i List) (o List)) true))";
+    let err = solve(include_str!("../tasks/echo.task.af"), NOTARY, sol).unwrap_err();
+    assert!(err.contains("already defined"), "{err}");
+}
