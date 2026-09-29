@@ -1,89 +1,180 @@
 # Affidavit
 
-> 実行は権利ではない。証明カーネルが公証する宣誓である。
+> 実行は権利ではない。言語実装についての宣誓を、証明カーネルが検査して初めて許可される。
 
-Affidavit には、プログラムを書くための言語がありません。使う人が自分で言語を持ち込み、
-プログラムを1つ動かす前に、その言語について次の宣誓書(affidavit)を提出します。
+Affidavit は「証明済みの言語を一つ提供する」処理系ではない。作者が自分の言語を持ち込み、構文・意味・固定 RISC へのコンパイラ・コンパイラ正当性・固定 Minsky 機械の埋め込みを提出し、カーネル検査を通してから `main` を実行する枠組みである。
 
-1. **構文**(帰納型)
-2. **意味**(spec)。機械を一切参照しない構造的インタプリタとして書く
-3. 固定の RISC 機械への**コンパイラ**
-4. コンパイル結果が**意味どおりに動く**ことの証明(すべてのプログラム・入力・ステップ数について)
-5. 任意の Minsky 機械を自言語へ写す**翻訳**
-6. その翻訳が**すべての Minsky 機械を再現する**ことの証明(= チューリング完全)
+同梱の **Notary** は、変数、配列、四則演算、`goto`、バイト I/O を持つ言語である。`lang/notary.lang.af` は 1,771 行、カーネル検査される等式定理 47 本から成る。式を一時レジスタで評価し、文を可変長 RISC ブロックへ展開し、番地表でジャンプ先を解決するコンパイラを、機械から独立な意味論に対して証明する。
 
-これが揃って初めて**プログラム**を受け付けます。証明は実行のたびにカーネルが検査し、
-1つでも偽りがあれば何も動きません。英語の説明は [remarks.markdown](remarks.markdown)。
+応募向けの英語説明は [remarks.markdown](remarks.markdown)。この README は実装・証明を追う開発者向けである。
 
-同梱の言語は **Notary**(変数・配列・四則演算・goto・バイト入出力)。宣誓書は S 式 1,771 行、
-定理 47 本で、FizzBuzz、エラトステネスの篩、Brainfuck インタプリタが書けます。
+## 実行・検証
 
-## 使い方
+Ubuntu 24.04 では current stable Rust を導入してから実行する。
 
 ```sh
 cargo build --release
 B=target/release/affidavit
-$B lang/notary.lang.af examples/hello.prog.af < /dev/null        # Hello, world!
-$B lang/notary.lang.af examples/fizzbuzz.prog.af < /dev/null     # FizzBuzz
-printf 27 | $B lang/notary.lang.af examples/digitsum.prog.af     # 9
-printf 27 | $B examples/perjury.lang.af examples/digitsum.prog.af   # REJECTED(偽証)
-$B verify lang/notary.lang.af examples/hello.prog.af             # 6 予約語と検査済み定理の一覧
+
+$B lang/notary.lang.af examples/hello.prog.af < /dev/null
+$B lang/notary.lang.af examples/fizzbuzz.prog.af < /dev/null
+printf '27' | $B lang/notary.lang.af examples/digitsum.prog.af
+printf 'stressed' | $B lang/notary.lang.af examples/reverse.prog.af
+printf 'notarized\n' | $B lang/notary.lang.af examples/cat.prog.af
+printf '27' | $B examples/perjury.lang.af examples/digitsum.prog.af  # REJECTED
+
+$B verify lang/notary.lang.af examples/hello.prog.af
 ```
 
-`just demo` で全デモ、`just test` でテスト、`just zip` で応募用の `entry.zip` を作ります。
+Docker では、Dockerfile の entrypoint はすでに `affidavit` である。
 
-## 予約語の契約
+```sh
+docker build -t affidavit .
+docker run -i --rm affidavit lang/notary.lang.af examples/hello.prog.af < /dev/null
+printf '27' | docker run -i --rm affidavit lang/notary.lang.af examples/digitsum.prog.af
+```
 
-ランナーは、読み込んだファイルが次の 6 語をこの型で定義していなければ実行しません
-(`src/contract.rs`)。
+`just demo` は成功例と偽証拒否を、`just test` は `cargo test --release` を、`just zip` は匿名性検査後に `entry.zip` を作る。
 
-| 語 | 型 |
+stdin は `RIn` の入力テープに byte (`0..255`) として渡る。カーネル内の出力テープは新しい値が先頭の `List Nat`、実 VM の stdout は実行順で各語の下位 8 bit である。
+
+## 6予約語と契約検査
+
+`src/contract.rs` はまず `compiler : Src → RProg` から唯一の `Src` を取り出す。残りの5語はすべてこの `Src` を使い、型を定義的等価性 `conv` で検査する。
+
+| 語 | 要件 |
 |---|---|
-| `main` | `Src`(= `compiler` の定義域) |
-| `spec` | `Nat → Src → List → Obs`(fuel・プログラム・入力 ↦ 出力テープと停止) |
-| `compiler` | `Src → RProg`(固定の RISC 機械) |
-| `embed` | `CP → Src`(固定の Minsky 機械) |
-| `satisfaction` | `Sat Src compiler spec steps`(`steps` は作者が選ぶ) |
-| `complete` | `Complete Src embed spec fuel`(`fuel` は作者が選ぶ) |
+| `main` | `Src`。従って `compiler` の定義域と必ず同じ |
+| `spec` | `Nat → Src → List → Obs`。fuel、プログラム、入力から出力テープと停止フラグを返す |
+| `compiler` | `Src → RProg`。ターゲットはフレームワーク固定 |
+| `embed` | `CP → Src`。基準 Minsky プログラムを自言語へ写す |
+| `satisfaction` | 型の頭と4引数が `Sat Src compiler spec steps` に厳密一致 |
+| `complete` | 型の頭と4引数が `Complete Src embed spec cfuel` に厳密一致 |
 
-- **`Sat`**(`lang/machine.lang`): ∀ n p 入力. コンパイル結果を `steps n p 入力` ステップ走らせた観測
-  (出力テープと停止)= `spec n p 入力`、かつ `n ≤ steps n p 入力`。進行条件があるので、機械が停止すれば
-  ソースも同じ出力で停止し、停止しない場合も途中の出力は常にソースの出力の接頭辞になる。
-- **`Complete`**(`lang/minsky.lang`): ∀ Minsky プログラム(A を出力する命令つき)∀ n. `embed` した
-  プログラムを `spec` で走らせると、Minsky 機械を全 0 から n 歩走らせたのと同じ出力・停止になる。
-- ユーザーファイルでは `axiom` 宣言と既存名の再定義を禁止(`src/sexp.rs` の `load_user_str`)。
-- `spec` の δ 閉包が機械層(`machine.lang` / `machine_lemmas.lang` の名前)と `compiler` に触れたら拒否。
+`load_user_str` はユーザーファイルの `axiom` を拒否し、定義・帰納型・構成子・再帰子を含む既存名の再定義も拒否する。したがって、作者は `Sat` や `run` を差し替えたり、無証明の仮定で宣誓を作ったりできない。
 
-## Notary の証明の構成(`lang/notary.lang.af`)
+### `Sat`: 観測と進行を一つの等式で要求する
 
-| 節 | 内容 |
+`lang/machine.lang` の正準命題は、作者の命題ではない。
+
+```text
+Sat Src comp sp steps :=
+  ∀ n p inp.
+    cert (robs (run (steps n p inp) (comp p) (rinit_in inp)))
+         (leb n (steps n p inp))
+    = cert (sp n p inp) true
+```
+
+`robs` は `Obs`、すなわち出力テープと停止フラグである。この `Cert` の等式は同時に次を要求する。
+
+- コンパイル済み RISC を `steps n p inp` 回実行した観測が `spec n p inp` と一致する。
+- `n ≤ steps n p inp`。作者が source fuel より少ない target step を選んで観測を隠せない。
+
+後者により、VM が時刻 `T` まで停止しない場合でも、`n = T` を選べば source 側の対応観測は少なくとも `T` 回の target 実行後のものになる。RISC は出力を追記するだけなので、VM が stdout に出した有限列は、その source 観測を時系列順に直したものの接頭辞である。VM が停止した場合は、対応する source 観測も同じ出力・停止フラグになる。
+
+これは有限観測の正当性であり、wall-clock の停止性や、任意の内部レジスタ・メモリの一致を主張するものではない。
+
+### `spec` の独立性検査
+
+`spec` を「`compiler` の出力を RISC で走らせたもの」と定義すると Sat は無意味になる。そこで契約検査は `spec` の型・本体から δ 閉包を辿り、到達する定義、帰納型、構成子、再帰子を収集する。その中に `machine.lang` または `machine_lemmas.lang` が導入した名前、あるいは `compiler` があれば拒否する。
+
+これは直接依存を塞ぐ構文規則である。`Nat` と `List` だけで新たに RISC インタプリタを実装することまで判定・禁止するものではない。しかしその場合でも、カーネルが検査する「その意味論とコンパイラ出力の観測が一致する」という事実は空虚化しない。Affidavit は意味的な独立性を決定できるとは主張しない。
+
+### `Complete`: 固定 Minsky 機械の観測を再現する
+
+`lang/minsky.lang` の `CP` は2カウンタ Minsky 機械に `cout`（counter A を出力する）を加えた固定モデルである。初期状態 `cinit` は、A/B=0、PC=0、出力空、未停止である。
+
+```text
+Complete Prg emb sp cfuel :=
+  ∀ p n.
+    sp (cfuel p n) (emb p) nil = cobs (crun n p cinit)
+```
+
+すなわち任意の基準プログラムと任意の有限ステップ数について、埋め込んだ source program の出力列と停止フラグが一致する。初期データは Minsky プログラムへ符号化でき、`cout` が A を出力できるので、これが本プロジェクトの TC 主張の根拠である。
+
+Complete が保証しないのは、RISC 状態全体の等値、任意の初期 Minsky 状態からの直接シミュレーション、または source language 固有の I/O 規約である。保証対象は `cinit` からの `Obs` トレースである。
+
+## Notary
+
+Notary のプログラムは0始まりの文の列であり、ジャンプ先は文番号である。
+
+| 文 | 意味 |
 |---|---|
-| ①〜③ | 構文・意味・コンパイラ(文ごとに可変長ブロック、式は一時レジスタ、ジャンプ先は番地表) |
-| ④ 式の補題 | `ecode_run`(式コードの構造的実行)、`eregs_val`(値)、`eregs_pres`(下位レジスタ不変) |
-| ⑤ 番地 | `loc`: 文 l のブロックはコンパイル結果の番地 `addr p l` に置かれている |
-| ⑥ 1 文 | `step_set` … `step_store`: ブロックを `blen` ステップ走らせると状態の対応が保たれる |
-| ⑦ satisfaction | `stepR` → `runR`(n 歩)+ `progress` → `sat_core` |
-| ⑧⑨ complete | `sim_inc` / `sim_dec` / `sim_out` / `sim_hlt` → `simC` → `runC` → `complete_core` |
+| `(sset v e)` | 変数 `v := e` |
+| `(sstore a e)` | 配列セル `a := e` |
+| `(sjz e l)` | `e = 0` なら文 `l` へ |
+| `(sjmp l)` | 文 `l` へ |
+| `(sgetc v)` | 次の入力 byte を `v` へ。EOF は 0 |
+| `(sputc e)` | `e` を出力テープへ積む |
+| `(shalt)` | 停止。文列の範囲外も停止 |
 
-機械側の汎用補題は `lang/machine_lemmas.lang`(`bridge`: 番地 a に置かれた直線コードを
-`run` で長さ分まわすと構造的実行 `srun` と一致、など)。
+式は `(enum n)`、`(evar v)`、`(eload e)`、`(ebin op e1 e2)`。`op` は `oadd`、`osub`（切捨て減算）、`omul`、`odiv`、`omod` である。0除算の商は0、0除算の剰余は被除数。
 
-## 信頼の基盤
+```lisp
+(def main Pg
+  (pcons (sgetc 0)
+  (pcons (sjz (evar 0) 4)
+  (pcons (sputc (evar 0))
+  (pcons (sjmp 0)
+  (pcons shalt pnil))))))
+```
 
-1. RISC 機械(`src/reg`、14 命令)。`lang/machine.lang` が 1 命令ずつ同じ意味を定義している。
-   値が 2^63 を超えると VM はモデルの外に出ずにエラーで止まる。
-2. 証明カーネル(`src/kernel`)。CIC の小さな断片。
+## Notary の証明地図
+
+Notary の意味 `spec` は `nrun` による fuel 付き source interpreter であり、RISC 名を参照しない。コンパイラは `ecode`（式）、`bcode`（一文）、`compAux`（全プログラム）に分かれる。
+
+| 定理群 | 何を示すか |
+|---|---|
+| `exec_op` | `mkop` が Notary の五つの二項演算を RISC 一命令として正しく実行する |
+| `ecode_run`, `eregs_val`, `eregs_pres` | 式コードの構造実行、結果値、一時レジスタより下の不変性 |
+| `len_ecode`, `lenR_bcode`, `addr_cons`, `loc` | ブロック長と、文 `l` のコンパイル済み番地 `addr p l` |
+| `lin_ecode`, `linblock` | 式・文ブロックが直線的で、任意 PC の `run` を block 実行として扱えること |
+| `step_set`, `step_getc`, `step_putc`, `step_jmp`, `step_halt`, `step_jz`, `step_store` | 各 Notary 文を `blen` RISC ステップ走らせたときの source 一歩との対応 |
+| `stepR`, `runR`, `progress`, `sat_core` | 一文対応を n ステップへ持ち上げ、`Sat` の観測と `n ≤ costN` を得る |
+| `sim_inc`, `sim_dec`, `sim_out`, `sim_hlt` | `embed` された Minsky 各命令の Notary シミュレーション |
+| `simC`, `runC`, `complete_core` | Minsky 一歩対応を n 歩へ持ち上げ、`Complete` を得る |
+
+汎用の機械補題は `lang/machine_lemmas.lang` にある。特に `bridge` は、番地 `a` に置かれた直線 RISC 列をその長さだけ `run` した結果が構造的実行 `srun` と一致することを示す。Notary の可変長ブロックと絶対 PC をつなぐ要である。
+
+## 信頼境界と実機境界
+
+ここでいう論理的な信頼基盤は次の二つである。
+
+1. `src/kernel/`: 帰納型、再帰子、等式除去、β/δ/ι簡約、型検査を持つ CIC の小断片。
+2. `src/reg/`: 14命令 RISC VM。`lang/machine.lang` の `exec1` / `step1` と命令ごとに対応する。
+
+`src/kernel/term.rs` は App ノードの自由変数上界を非公開 `Fv` としてキャッシュする。`mk_app` だけが App を生成し、`shift` / `subst` は上界が cutoff 以下の部分木を共有する。テストは20,000個の生成項について素朴な shift/subst と同じ結果になることを比較する。
+
+カーネルの `Nat` は無制限だが VM word は非負 `i64` である。この差を黙って切り詰めないため、`src/reflect.rs` は RISC の即値、レジスタ番号、ジャンプ先が VM 型に収まらなければ実行を拒否する。実行中の加算・乗算が `i64` を超える場合は wrap せず `Overflow` で停止する。fuel 枯渇または Overflow で既に出た stdout は、完成した計算結果ではなく certified prefix として扱う。
+
+## テストと応募物
+
+```sh
+cargo test --release
+just test
+just demo
+just verify
+just zip
+```
+
+現時点の release test は、kernel/loader の unit test 5本と end-to-end test 12本を通す。end-to-end test は Hello、FizzBuzz、篩、digit sum、reverse、cat、Brainfuck interpreter、Notary の6契約、偽の subtraction compiler の拒否、`axiom` の拒否、再定義の拒否、machine-dependent `spec` の拒否、kernel で評価した `spec` の観測を含む。
+
+`just zip` は応募物のファイル全体(`authors.markdown` を除く)に作者を特定する情報が混入していないことを確認してから、応募物 `entry.zip` を生成する。作者情報は `authors.markdown` のみに置く。
 
 ## 構成
 
-```
-lang/std.lang            機械に依存しない標準ライブラリ(Bool, eqb, get/upd, div/mod, Obs, 算術補題)
-lang/machine.lang        RISC 機械のカーネル内モデルと正準命題 Sat
-lang/machine_lemmas.lang 機械の汎用補題(run_add, fetch_rapp_*, bridge, …)
-lang/minsky.lang         Minsky 機械と正準命題 Complete
-lang/notary.lang.af      同梱の言語 Notary と、その 6 契約の証明
-examples/*.prog.af       Notary のプログラム
-examples/perjury.lang.af 偽証の例(コンパイラの 1 語だけが違う)
-src/                     カーネル・S 式ローダ・契約検査・VM・ランナー
-tests/affidavit.rs       全デモ・各種拒否・spec と VM の一致
+```text
+lang/std.lang            Bool、Nat 算術、関数メモリ、Obs など機械非依存の基盤(Nat・List・Eq は prelude)
+lang/machine.lang        RISC の kernel model と Sat
+lang/machine_lemmas.lang RISC 実行の補題群
+lang/minsky.lang         cout 付き2カウンタ Minsky と Complete
+lang/notary.lang.af      Notary と satisfaction / complete の証明
+examples/*.prog.af       Notary の実プログラム
+examples/perjury.lang.af 1語を誤コンパイルした拒否例
+src/contract.rs          6予約語と spec δ閉包の検査
+src/sexp.rs              S式ローダ、axiom・再定義拒否
+src/kernel/              証明カーネル
+src/reg/                 実機 RISC VM
+src/reflect.rs           kernel RProg を VM 命令列へ安全に反映
+tests/affidavit.rs       end-to-end 検証
 ```
