@@ -31,9 +31,18 @@
   (rnil)
   (rcons (i RI) (r RProg)))
 
-; 機械状態: レジスタ・メモリ(Nat→Nat)・pc・出力テープ・停止フラグ
+; 機械状態: レジスタ・メモリ(Nat→Nat)・pc・入力テープ・出力テープ・停止フラグ。
+; inp は src/reg/vm.rs の VecDeque 入力キューを CIC 内で鏡映したもの(忠実モデル)。
 (inductive RState 0
-  (st (regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (hlt Bool)))
+  (st (regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (inp List) (out List) (hlt Bool)))
+
+; リストの先頭を落とす(入力の消費)。nil の tail は nil。
+(def rtl (-> List List)
+  (lambda (l List)
+    (List_rec (lambda (_ List) List)
+      nil
+      (lambda ((x Nat) (t List) (ih List)) t)
+      l)))
 
 ; pc 位置の命令を取得(範囲外は RHlt)
 (def fetch (-> RProg (-> Nat RI))
@@ -45,41 +54,43 @@
           (Nat_rec (lambda (_ Nat) RI) i (lambda ((k Nat) (_ RI)) (ih k)) n)))
       p)))
 
-; 1 命令の意味(忠実な ISA セマンティクス)
-(def exec1 (-> (-> Nat Nat) (-> (-> Nat Nat) (-> Nat (-> List (-> RI RState)))))
-  (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (i RI))
+; 1 命令の意味(忠実な ISA セマンティクス)。入力テープ inp を引数に取り、
+; RIn は inp の先頭をレジスタへ読み込み inp を消費する(vm.rs の input.pop_front と一致)。
+(def exec1 (-> (-> Nat Nat) (-> (-> Nat Nat) (-> Nat (-> List (-> List (-> RI RState))))))
+  (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (inp List) (out List) (i RI))
     (RI_rec (lambda (_ RI) RState)
-      (lambda ((d Nat) (imm Nat)) (st (upd regs d imm) mem (S pc) out false))
-      (lambda ((d Nat) (s Nat)) (st (upd regs d (get regs s)) mem (S pc) out false))
+      (lambda ((d Nat) (imm Nat)) (st (upd regs d imm) mem (S pc) inp out false))
+      (lambda ((d Nat) (s Nat)) (st (upd regs d (get regs s)) mem (S pc) inp out false))
       (lambda ((d Nat) (x Nat) (y Nat))
-        (st (upd regs d (plus (get regs x) (get regs y))) mem (S pc) out false))
+        (st (upd regs d (plus (get regs x) (get regs y))) mem (S pc) inp out false))
       (lambda ((d Nat) (x Nat) (y Nat))
-        (st (upd regs d (monus (get regs x) (get regs y))) mem (S pc) out false))
+        (st (upd regs d (monus (get regs x) (get regs y))) mem (S pc) inp out false))
       (lambda ((d Nat) (x Nat) (y Nat))
-        (st (upd regs d (times (get regs x) (get regs y))) mem (S pc) out false))
+        (st (upd regs d (times (get regs x) (get regs y))) mem (S pc) inp out false))
       (lambda ((d Nat) (a Nat))
-        (st (upd regs d (get mem (get regs a))) mem (S pc) out false))
+        (st (upd regs d (get mem (get regs a))) mem (S pc) inp out false))
       (lambda ((a Nat) (s Nat))
-        (st regs (upd mem (get regs a) (get regs s)) (S pc) out false))
+        (st regs (upd mem (get regs a) (get regs s)) (S pc) inp out false))
       (lambda ((r Nat) (tgt Nat))
         (Bool_rec (lambda (_ Bool) RState)
-          (st regs mem tgt out false)
-          (st regs mem (S pc) out false)
+          (st regs mem tgt inp out false)
+          (st regs mem (S pc) inp out false)
           (eqb (get regs r) O)))
-      (lambda (tgt Nat) (st regs mem tgt out false))
-      (lambda (d Nat) (st (upd regs d O) mem (S pc) out false))
-      (lambda (s Nat) (st regs mem (S pc) (cons (get regs s) out) false))
-      (st regs mem pc out true)
+      (lambda (tgt Nat) (st regs mem tgt inp out false))
+      ; RIn d: 入力テープ先頭をレジスタ d へ。テープは tail で前進(空なら head=O)。
+      (lambda (d Nat) (st (upd regs d (head inp)) mem (S pc) (rtl inp) out false))
+      (lambda (s Nat) (st regs mem (S pc) inp (cons (get regs s) out) false))
+      (st regs mem pc inp out true)
       i)))
 
 ; 1 ステップ: 停止していなければ pc の命令を実行
 (def step1 (-> RProg (-> RState RState))
   (lambda ((p RProg) (S0 RState))
     (RState_rec (lambda (_ RState) RState)
-      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (hlt Bool))
+      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (inp List) (out List) (hlt Bool))
         (Bool_rec (lambda (_ Bool) RState)
-          (st regs mem pc out true)
-          (exec1 regs mem pc out (fetch p pc))
+          (st regs mem pc inp out true)
+          (exec1 regs mem pc inp out (fetch p pc))
           hlt))
       S0)))
 
@@ -91,6 +102,63 @@
       (lambda ((k Nat) (ih (-> RProg (-> RState RState))))
         (lambda ((p RProg) (S0 RState)) (ih p (step1 p S0))))
       f)))
+
+; --- コンパイラ正当性の正準命題(前方シミュレーション)---
+; 言語固有の自由を排し、命題を spec と compiler から一意に決める。任意の fuel・プログラム・
+; 初期状態で「コンパイル結果の RISC 実行 = 仕様」。作者は (Sat Src compiler spec) の証明だけを書く。
+; ここで spec : Nat → Src → RState → RState(= 固定 RISC 状態の fuel 添字つき変換)に統一する。
+(def Sat
+  (forall (Src Type0) (-> (-> Src RProg) (-> (-> Nat (-> Src (-> RState RState))) Type0)))
+  (lambda ((Src Type0) (comp (-> Src RProg)) (sp (-> Nat (-> Src (-> RState RState)))))
+    (forall (f Nat) (forall (p Src) (forall (s RState)
+      (Eq RState (run f (comp p) s) (sp f p s)))))))
+
+; --- 完全性(TC)の基準モデル: 2カウンタ Minsky 機械(Minsky 1967 の最小 TC モデル)---
+; フレームワークが固定する「既知 TC モデル」。言語は翻訳(予約語 embed)でこれを自言語へ写し、
+; ram で走らせて再現できることを complete で示す(作者が TC 基準を偽造できないよう共有層に置く)。
+; カウンタは Bool 選択(true=A, false=B)。
+(inductive CI 0
+  (cinc (r Bool))            ; counter[r]++ ; pc++
+  (cdec (r Bool) (l Nat))    ; if counter[r]=0 then pc:=l else counter[r]-- ; pc++
+  (chlt))                    ; 停止
+(inductive CP 0 (cpnil) (cpcons (i CI) (rest CP)))
+(inductive CS 0 (cmk (a Nat) (b Nat) (cp Nat) (ch Bool)))
+(def cA  (-> CS Nat)  (lambda (s CS) (CS_rec (lambda (_ CS) Nat)  (lambda ((a Nat)(b Nat)(cp Nat)(h Bool)) a)  s)))
+(def cB  (-> CS Nat)  (lambda (s CS) (CS_rec (lambda (_ CS) Nat)  (lambda ((a Nat)(b Nat)(cp Nat)(h Bool)) b)  s)))
+(def cPC (-> CS Nat)  (lambda (s CS) (CS_rec (lambda (_ CS) Nat)  (lambda ((a Nat)(b Nat)(cp Nat)(h Bool)) cp) s)))
+(def cH  (-> CS Bool) (lambda (s CS) (CS_rec (lambda (_ CS) Bool) (lambda ((a Nat)(b Nat)(cp Nat)(h Bool)) h)  s)))
+(def cfetch (-> CP (-> Nat CI))
+  (lambda (p CP)
+    (CP_rec (lambda (_ CP) (-> Nat CI))
+      (lambda (pc Nat) chlt)
+      (lambda ((i CI) (r CP) (ih (-> Nat CI)))
+        (lambda (pc Nat) (Nat_rec (lambda (_ Nat) CI) i (lambda ((k Nat) (_ CI)) (ih k)) pc)))
+      p)))
+; 操作的意味論(停止フラグで場合分け)
+(def cstep (-> CP (-> CS CS))
+  (lambda ((p CP) (s CS))
+    (CS_rec (lambda (_ CS) CS)
+      (lambda ((a Nat) (b Nat) (cp Nat) (h Bool))
+        (Bool_rec (lambda (_ Bool) CS)
+          (cmk a b cp true)
+          (CI_rec (lambda (_ CI) CS)
+            (lambda (r Bool)
+              (Bool_rec (lambda (_ Bool) CS) (cmk (S a) b (S cp) false) (cmk a (S b) (S cp) false) r))
+            (lambda ((r Bool) (l Nat))
+              (Bool_rec (lambda (_ Bool) CS)
+                (Nat_rec (lambda (_ Nat) CS) (cmk a b l false) (lambda ((k Nat) (_ CS)) (cmk k b (S cp) false)) a)
+                (Nat_rec (lambda (_ Nat) CS) (cmk a b l false) (lambda ((k Nat) (_ CS)) (cmk a k (S cp) false)) b)
+                r))
+            (cmk a b cp true)
+            (cfetch p cp))
+          h))
+      s)))
+(def crun (-> Nat (-> CP (-> CS CS)))
+  (lambda (n Nat)
+    (Nat_rec (lambda (_ Nat) (-> CP (-> CS CS)))
+      (lambda ((p CP) (s CS)) s)
+      (lambda ((k Nat) (ih (-> CP (-> CS CS)))) (lambda ((p CP) (s CS)) (ih p (cstep p s))))
+      n)))
 
 ; --- in-kernel codegen(src/metacc/codegen.rs の CIC 版)---
 
@@ -137,16 +205,36 @@
         (rcons (RSet 2 1) (rcons (RSub 0 0 2) (rcons (RLd 5 0)
           (rcons (ROut 5) (rcons RHlt rnil)))))))))
 
-; 初期状態(全レジスタ・全メモリ 0)
+; 初期状態(全レジスタ・全メモリ 0、入力・出力テープ空)
 (def rinit RState
-  (st (lambda (_ Nat) O) (lambda (_ Nat) O) O nil false))
+  (st (lambda (_ Nat) O) (lambda (_ Nat) O) O nil nil false))
+
+; 入力テープを与えた初期状態(stdin → カーネルモデル)。
+(def rinit_in (-> List RState)
+  (lambda (in List) (st (lambda (_ Nat) O) (lambda (_ Nat) O) O in nil false)))
 
 ; 出力テープ取り出し
 (def rout (-> RState List)
   (lambda (S0 RState)
     (RState_rec (lambda (_ RState) List)
-      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (hlt Bool)) out)
+      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (inp List) (out List) (hlt Bool)) out)
       S0)))
+
+; 入力テープ取り出し(η・忠実性で使用)。
+(def rInp (-> RState List)
+  (lambda (S0 RState)
+    (RState_rec (lambda (_ RState) List)
+      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (inp List) (out List) (hlt Bool)) inp)
+      S0)))
+
+; 入力を読まない言語(calc など)用の 5 引数スマートコンストラクタ/実行(入力テープ nil 固定)。
+; 既存の P8 証明スタックはこれで rethread し、入力フィールド導入の波及を局所化する。
+(def st5 (-> (-> Nat Nat) (-> (-> Nat Nat) (-> Nat (-> List (-> Bool RState)))))
+  (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (hlt Bool))
+    (st regs mem pc nil out hlt)))
+(def exec1n (-> (-> Nat Nat) (-> (-> Nat Nat) (-> Nat (-> List (-> RI RState)))))
+  (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (i RI))
+    (exec1 regs mem pc nil out i)))
 
 ; ICode を fuel ステップ実行し、出力先頭(=結果)を読む
 (def rrun (-> Nat (-> ICode Nat))

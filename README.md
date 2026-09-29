@@ -1,10 +1,11 @@
-# compiler-proof
+# Affidavit
 
 > レジスタマシンという唯一の公理の上に、自分で〈言語〉〈意味論〉〈コンパイラ〉を築き、
 > その健全性を**形式的に証明して初めて**プログラムを動かせる難解プログラミング言語。
+> (英語の概要は [remarks.markdown](remarks.markdown)。開発中の仮称は compiler-proof。)
 
 普通の言語: `プログラムを書く → コンパイラが動く`
-compiler-proof: `言語を定義 → 意味論を定義 → コンパイラを築く → 正しさを証明 → やっと書ける`
+Affidavit: `言語を定義 → 意味論を定義 → コンパイラを築く → 正しさを証明 → やっと書ける`
 
 難解さの核は **ブートストラップの強制** と **コンパイラ正当性の形式的証明**。
 
@@ -13,39 +14,48 @@ compiler-proof: `言語を定義 → 意味論を定義 → コンパイラを�
 ## 言語を書く人が書く6つ
 
 1. **言語定義** — 構文を `inductive` で。
-2. **意味** — 構造的インタプリタ(=仕様)を `_rec` で。ループは fuel(`Nat_rec`)。
-3. **コンパイラ** — 構文を下位ターゲットへ落とす関数。
-4. **正当性証明** — 「コンパイル後の実行 = 仕様」の ∀ 定理(`refl`/`cong`/`trans`、状態の `Eq` は避け観測値で)。
-5. **完全性証明** — `cm`(2カウンタ機械)を自言語へ還元する ∀ 証明(汎用言語のみ。雛形 `cmrisc.lang`)。
-6. **プログラム本文 + `main`** — 定義した言語で書いた実プログラム(AST 型の `def`。例 `(def digitSum Pat (pAdd pDigit pDigit))`)と、エントリ `main : List Nat → (List Nat | Nat)`。
+2. **意味(spec)** — 構造的インタプリタ(=仕様)を `_rec` で。ループは fuel(`Nat_rec`)。
+3. **コンパイラ(compiler)** — 構文を **固定ターゲット `RProg`(公理1 の RISC)** へ落とす関数。コンパイル先は処理系が固定する(言語が自前ターゲットを発明することは許さない)。
+4. **正当性証明(satisfaction)** — 命題は書かない。フレームワークが `spec`/`compiler` から正準命題 `Sat`(=「コンパイル後の RISC 実行 = 仕様」の ∀)を一意に決めるので、作者はその**証明だけ**を与える(`refl`/`cong`/`trans`)。
+5. **完全性証明(complete)** — 命題は書かない。フレームワークが固定する基準 TC モデル(2カウンタ Minsky 機械)を予約語 `embed` で自言語へ翻訳し、正準述語 `Complete`(「∀ Minsky ステップを忠実に再現」)を作者は**証明だけ**で満たす。Minsky が TC(1967)ゆえ自言語も TC。
+6. **プログラム本文(main)** — 定義した言語で書いた実プログラム(AST 型の `def`)。
 
-→ 実行は処理系の責務(既定動作): `printf '<入力>' | cargo run -- lang/<名前>.lang`。処理系は `(main <stdin>)` だけを実行する(任意項は受けない)。雛形は `lang/digitsum.lang`。
+→ 実行は処理系の責務(既定動作): `printf '<入力>' | affidavit lang/<言語>.lang.af examples/<プログラム>.prog.af`。処理系は **`(compiler main)` を `RProg` へ正規化し、実機 RISC VM(`src/reg`)で走らせる**。入力は stdin →`RIn`、出力は `ROut`→ stdout(ともにバイト)。雛形は **`lang/ram.lang.af`**(言語)と **`examples/digitsum.prog.af`**(「\d\d を読み取って和を出力する」を解く `main`)。
 
 ---
 
 ## 予約語と run の契約
 
-処理系は言語に **4つの予約語** を要求する。これらが揃って(= カーネル型検査を通って)初めて
-`run` できる。実行経路は `(main <stdin>)` 固定で、任意項は受け付けない(言語バイパスを封じる)。
+処理系は言語に **6つの予約語** を要求する。これらが揃って(= カーネル型検査を通って)初めて
+`run` できる。実行経路は `(compiler main)` を RISC VM で走らせる固定経路で、任意項は受け付けない(言語バイパスを封じる)。
+**`satisfaction`/`complete` の命題は作者が自由に書くものではなく、フレームワーク(共有層 `risc.lang`)が
+固定する**(基準 TC モデル Minsky 機械 `CP`・正準述語 `Sat`)。作者は翻訳と証明だけを与える ⇒ 空虚・捏造を排除。
 
 | 予約語 | 役割 | チェック |
 |--------|------|----------|
-| `main` | エントリ。stdin(`List Nat`=バイト列)に適用される | `main : List Nat → (List Nat \| Nat)` が存在 |
+| `main` | 言語で書いたプログラム(AST)。実行 = `(compiler main)` を固定 RISC で走らせる | 存在 |
 | `spec` | 陽な仕様(言語の意味そのもの) | 存在 |
-| `correct` | コンパイラ正当性。**「問題が解けるか」ではなく「コンパイラが `spec` を正しく実装しているか」** | `Eq` 型の定理で、型が `spec` を参照 |
-| `complete` | 完全性(チューリング完全)。`cm`(2カウンタ機械)からの還元 | `Eq` 型の定理で、型が `crun`/`cstep` を参照 |
+| `compiler` | コンパイラ。**終域は固定ターゲット `RProg`(公理1 の RISC)** | 型の終域の頭が `RProg` |
+| `embed` | 翻訳機。**フレームワーク固定の基準 TC モデル(2カウンタ Minsky 機械 `CP`、共有層 `risc.lang`)**を自言語のプログラムへ写す関数 | 型が `CP → <compiler の定義域>`(基準モデルは作者が偽造不能) |
+| `satisfaction` | **satisfy(spec, compiler)** = 「`compiler` が `spec` を正しく実装」の証明 | 型が**正準命題 `Sat Src compiler spec`**(共有層 `risc.lang`)と**定義的に等しい**(`conv`)。命題は `spec`/`compiler` から一意に決まり、作者は証明だけを書く |
+| `complete` | 完全性(TC)。**固定 Minsky を `embed` で自言語へ写し、各ステップを忠実に再現**できる ∀ 定理 | 型が**正準述語 `Complete Prg embed spec cost`**(共有層 `risc_bridge.lang`、= `∀ Minsky p s. spec(cost)(embed p)(cEnc s) のスナップショット = Minsky の 1 ステップ`)の形。頭が `Complete`、第1=自言語プログラム型・第2=`embed`・第3=`spec` を **`conv`(定義的等価)で厳密一致**(トークン包含ではない)。命題は `embed`/`spec` から一意に決まり作者は証明だけ |
 
 ```sh
-# 既定 = 実行。4契約をすべて満たさなければ拒否。
-printf '34' | cargo run -- --prelude lang/digitsum.lang   # → 7
+# 既定 = 実行。6つの契約(予約語)をすべて満たさなければ拒否。
+# 言語ファイル(spec/compiler/embed/satisfaction/complete)+ プログラムファイル(main)
+printf '27' | affidavit lang/ram.lang.af examples/digitsum.prog.af   # → 9
+affidavit lang/ram.lang.af examples/hello.prog.af < /dev/null       # → Hello, world!
+printf '27' | affidavit examples/perjury.lang.af examples/digitsum.prog.af   # → REJECTED(偽証)
 # 検証モード(実行しない): 各契約を ✓/✗ で報告
-cargo run -- verify --prelude lang/digitsum.lang
-#   ✓ main / ✓ spec / ✓ correct / ✓ complete  → run 可能
+affidavit verify lang/ram.lang.af examples/digitsum.prog.af
+#   ✓ main / ✓ spec / ✓ compiler / ✓ embed / ✓ satisfaction / ✓ complete  → may run
 ```
 
-- 出力整形: `main` の結果が `Nat` なら 10 進、`List Nat` なら生バイトを stdout へ。
+- I/O: stdin のバイト列が `RIn` の入力テープ(カーネルモデル `RState` の `inp`、VM の入力キューに忠実)、`ROut` の各語が 1 バイトとして stdout へ(入出力ともバイト)。
+- ユーザーファイルは `axiom` 宣言と既存名の再定義を拒否される(公理で宣誓を代用したり、共有層の `Sat` を差し替えたりできない)。
+- カーネルの `RSub` は monus(自然数の切り捨て減算)。実機 VM では専用命令 `Monus` に写す(旧来の `Sub` は符号付きのまま、ブートストラップ系が使う)。
 - 基底は RISC が既定。prelude のみで足りる言語は `--prelude`(自動フォールバックはしない)。
-- ロード=全 `def` の型検査なので、`correct`/`complete` を書いていれば実行前に必ず検証される。
+- ロード=全 `def` の型検査なので、`satisfaction`/`complete` を書いていれば実行前に必ず検証される。
   「ロードが通った時点で証明は正しい」が成立する。
 
 ---
@@ -100,7 +110,7 @@ P2 までで「証明しないと動かない esolang」として遊べる。P4 
 
 ---
 
-## 実装状況 — P0〜P8 すべて実装済み(全 59 テスト緑)
+## 実装状況 — P0〜P8 すべて実装済み(全テスト緑)
 
 | Phase | 実装 | テスト |
 |-------|------|--------|
@@ -112,7 +122,8 @@ P2 までで「証明しないと動かない esolang」として遊べる。P4 
 | — | **陽な仕様の被覆検査**(メタ不変条件): 全言語が陽な仕様を持つ(コンパイラ言語=仕様+∀適合定理/インタプリタ言語 bf=操作的仕様 `run`)ことを、**定理型が仕様↔実装を橋渡しする形**で機械検査 + コーパス網羅性も固定(R22) | `tests/spec_coverage.rs`(3) |
 | — | **esolang 体現**: 「\d\d を読み取って和を出力」問題を **1 ファイルで** 言語定義→コンパイラ→∀適合証明→実行まで完結(`lang/digitsum.lang`。`compile_correct`/`run_correct`/`digitSum_spec` をカーネル検査済み)(R23) | `tests/digitsum.rs`(2) |
 | — | **チューリング完全性の証明書**: カウンタ機械(Minsky)シミュレータを 1 ファイルで実装(`lang/cm.lang`。構文 `Instr`/`Prog`・操作的意味論 `cstep`・実行器 `crun`・忠実性定理 `crun_unfold` をカーネル検査済み)。2 レジスタで TC(Minsky 1967)→ 本枠組みは TC(R24) | `tests/cm.rs`(2) |
-| — | **cm → RISC コンパイラ + ∀ 前方シミュレーション**(完成): 2カウンタ機械を実機 RISC(公理1)へ落とすコンパイラ `cgen` と、トップ定理 **`cmrisc_fwd_sim : ∀ n p s r. (整列) → コンパイル後 RISC の reg0 = カウンタ機械の cA`** をカーネル検査済み(`lang/cmrisc.lang`)。ジャンプ対応 pc 算術(`fetch0..3`)・全ブロックの記号実行(`run_inc`/`run_dec_*`/`run_hlt`)・funext 回避の `Snap` 不変量で構築(R25) | `tests/cmrisc.rs`(3) |
+| — | **カーネル RISC モデルの入力忠実化**: `RState` に入力テープ `inp:List` を追加し `RIn` を「先頭を読み tail で前進」に修正 = 実機 VM の入力キューに忠実(従来 `RIn` はレジスタに 0 を書くだけで不忠実だった)。calc→RISC の P8 証明スタック全体を rethread して緑に保つ(R26) | `tests/p8_risc.rs`(7) |
+| — | **ram: レジスタファイル RAM(I/O+算術+分岐)→ 公理1 RISC を 1:1 コンパイル**(完成・cmrisc を置換): 命令を RISC へ 1:1 翻訳して番地を完全整列させ、**`satisfaction : ∀ fuel p s. run fuel (agen p) s = arun fuel p s`**(コンパイラ=仕様)を逐次1対1+fetch可換+fuel帰納でカーネル検査済み。`digitsum` で「\d\d の和」を実 VM(stdin→`RIn`、`ROut`→stdout)で実行。**`complete` は 2カウンタ Minsky 機械(Minsky 1967 の最小 TC モデル)を ram へ翻訳 `c2r` して実際に走らせ計算を再現**(各命令の実行の正しさ `step_inc`/`step_dec_z`/`step_dec_nz`/`step_hlt` を ∀ で、番地補題 `afetch0`/`afetch1` 付きでカーネル検査)= ram は TC(R27) | `tests/ram.rs`(6) |
 | P2 | `src/meta/`(prelude+adder)/`src/proof/`/`src/driver.rs` | `tests/p2_adder.rs`(3) |
 | P3 | `src/metacc/`(repr/codegen) スタック命令→実機 RISC | `tests/p3_metacc.rs`(2) |
 | P4 | `src/metacc/bootstrap.rs` Layer0 上で動くメタコンパイラ | `tests/p4_selfhost.rs`(2) |
@@ -147,18 +158,18 @@ cargo run -- load lang/adder.lang lang/adder_bogus.compiler lang/adder.proof -- 
 CLI の既定環境は calc(adder の上位互換。`+` と `*`、`*` が優先)。
 
 ```sh
-cargo test                       # 全 Phase のテスト(59)
+cargo test                       # 全 Phase のテスト(67)
 cargo run -- run 1+2*3           # 証明済み言語を CIC 評価で実行 → 7
 cargo run -- native 2*3+4*5      # メタコンパイラ経由で実機 Layer0 VM 上で実行 → [26]
 cargo run -- bootstrap 9*9       # Layer0 上で動くメタコンパイラで機械語化して実行 → [81]
 cargo run -- risc 2*3+4*5        # カーネル内 codegen(rgen)の出力を実機 VM で実行 → [26]
 cargo run -- asm <file.s>        # 生 Layer0 アセンブリを実行
 
-# === 既定動作 = 言語の main を stdin に適用し stdout へ(実行経路は (main <stdin>) 固定)===
-# run の要件 = 予約語の契約をすべて満たすこと:
-#   main(エントリ) / spec(仕様) / correct(コンパイラ=spec, Eq型) / complete(cm 還元, Eq型)
-printf '34' | cargo run -- --prelude lang/digitsum.lang   # → 7(4契約をすべて満たすので実行)
-cargo run -- verify --prelude lang/digitsum.lang          # → main/spec/correct/complete を ✓/✗ 報告
+# === 既定動作 = (compiler main) を RProg へ正規化し実機 RISC VM で実行(stdin→RIn / ROut→stdout)===
+# run の要件 = 予約語6つの契約をすべて満たすこと:
+#   main / spec / compiler(終域 RProg 固定)/ embed / satisfaction(=Sat(spec,compiler)) / complete(=Complete(embed,spec))
+printf '27' | cargo run -- lang/ram.lang.af examples/digitsum.prog.af   # → 9(6契約をすべて満たすので実行)
+cargo run -- verify lang/ram.lang.af examples/digitsum.prog.af          # → 6契約を ✓/✗ 報告
 # `run`/`load`/`native`/`bootstrap`/`risc` は固定ゴールの証明検査つき検証モード(オプション)
 ```
 

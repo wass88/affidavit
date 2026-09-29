@@ -285,6 +285,41 @@ pub fn load_str(env: &mut Env, src: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// ユーザーの言語/プログラムファイル用ローダ。`load_str` に加えて次を拒否する:
+///  - `axiom`: 公理を置けば satisfaction/complete を証明なしで「宣誓」できてしまう。
+///  - 既存名の再定義: 上書きを許すと共有層の Sat/Complete/run などを差し替えて契約をすり抜けられる。
+///    帰納型は型名・構成子名・再帰子名のすべてを確かめる。
+pub fn load_user_str(env: &mut Env, src: &str) -> Result<(), String> {
+    for form in parse(src)? {
+        if let Sexp::List(items) = &form {
+            let kind = items.first().and_then(Sexp::as_atom);
+            if kind == Some("axiom") {
+                let name = items.get(1).and_then(Sexp::as_atom).unwrap_or("?");
+                return Err(format!("axiom `{}`: unproven assumptions are not accepted", name));
+            }
+            let mut names: Vec<String> = Vec::new();
+            if let Some(n) = items.get(1).and_then(Sexp::as_atom) {
+                names.push(n.to_string());
+                if kind == Some("inductive") {
+                    names.push(format!("{}_rec", n));
+                    for c in items.iter().skip(3) {
+                        if let Sexp::List(parts) = c {
+                            if let Some(cn) = parts.first().and_then(Sexp::as_atom) {
+                                names.push(cn.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(dup) = names.iter().find(|n| env.get(n).is_some()) {
+                return Err(format!("`{}` is already defined (redefinition is not allowed)", dup));
+            }
+        }
+        load_form(env, &form)?;
+    }
+    Ok(())
+}
+
 fn load_inductive(env: &mut Env, items: &[Sexp]) -> Result<(), String> {
     // (inductive Name Sort (Ctor (arg Ty)...) ...)
     if items.len() < 3 {

@@ -1,14 +1,15 @@
 [package]
-name = "compiler-proof"
+name = "affidavit"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 
 [lib]
-name = "compiler_proof"
+name = "affidavit"
 path = "src/lib.rs"
 
 [[bin]]
-name = "compiler-proof"
+name = "affidavit"
 path = "src/main.rs"
 
 [profile.test]

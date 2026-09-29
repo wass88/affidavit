@@ -8,10 +8,10 @@
 //!
 //! 完全な汎用 CICₛ→Layer0 コンパイラとその形式的メタ正当性証明は研究規模のため将来枠。
 
-use compiler_proof::driver;
-use compiler_proof::meta::loader;
-use compiler_proof::metacc;
-use compiler_proof::reg::{Halt, Vm};
+use affidavit::driver;
+use affidavit::meta::loader;
+use affidavit::metacc;
+use affidavit::reg::{Halt, Vm};
 
 /// calc は固定ゴール(compiler_correct)をその拡張言語で満たした上で CIC 評価実行できる。
 #[test]

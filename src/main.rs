@@ -1,4 +1,4 @@
-//! compiler-proof CLI。
+//! affidavit CLI。
 //!   asm <file> [in...]    Layer0 アセンブリを実行(P0)
 //!   run <prog>            証明済み adder を CIC 評価で実行(P2, 例: run 1+2+3)
 //!   native <prog>         メタコンパイラ経由で実機 Layer0 上で実行(P3)
@@ -6,14 +6,14 @@
 //!   load <files..> -- <prog>
 //!                         S 式ソース(.lang/.compiler/.proof)を読み、証明検査の上で実行(P5)
 
-use compiler_proof::driver;
-use compiler_proof::meta::loader;
-use compiler_proof::reg::{asm, Halt, Vm};
+use affidavit::driver;
+use affidavit::meta::loader;
+use affidavit::reg::{asm, Halt, Vm};
 use std::process::ExitCode;
 
 /// CLI 既定の検証済み環境。calc(+ と * を持つ adder 上位互換)を S 式ソースから
 /// ロードし、固定ゴールの証明を検査した上で返す。`+` のみの式もそのまま動く。
-fn proven_env() -> compiler_proof::kernel::env::Env {
+fn proven_env() -> affidavit::kernel::env::Env {
     loader::load_calc().expect("calc must verify against the fixed goal")
 }
 
@@ -33,7 +33,7 @@ fn main() -> ExitCode {
                 }
             },
             None => {
-                eprintln!("usage: compiler-proof run <prog>   (e.g. run 1+2+3)");
+                eprintln!("usage: affidavit run <prog>   (e.g. run 1+2+3)");
                 ExitCode::FAILURE
             }
         },
@@ -46,18 +46,19 @@ fn main() -> ExitCode {
         // 検証モード: 言語をロード(=全 def を型検査)し、含まれる正当性/完全性の定理を列挙。
         Some("verify") => run_verify(&args[2..]),
         None | Some("help") | Some("--help") | Some("-h") => {
-            println!("compiler-proof — esolang. 既定動作: 言語の main を stdin に適用し stdout へ。");
+            println!("affidavit — no program runs until its language has sworn, and been checked.");
             println!();
-            println!("実行(既定):");
-            println!("  [--prelude] <file.lang>...        言語を読み込み (main <stdin>) を実行");
-            println!("    言語は main : List Nat -> (List Nat | Nat) を定義する(入出力=バイト列)");
-            println!("    例: printf '34' | cargo run -- lang/digitsum.lang        # => 7");
+            println!("run:");
+            println!("  <language.lang.af> <program.prog.af>    type-check every definition, then run (compiler main) on the RISC VM");
+            println!("    required: main / spec / compiler (into RProg) / embed / satisfaction / complete");
+            println!("    stdin bytes -> input tape; output tape -> stdout bytes");
+            println!("    e.g. printf 27 | affidavit lang/ram.lang.af examples/digitsum.prog.af   # 9");
             println!();
-            println!("検証モード(オプション):");
-            println!("  verify [--prelude] <file.lang>... 言語をロード(=全 def 型検査)し、");
-            println!("                                    含まれる正当性/完全性の定理(Eq 型)を列挙");
-            println!("  load <files..> -- <prog>          固定ゴールの証明検査つきで実行");
-            println!("  run <prog> / native / bootstrap / risc / asm <file>");
+            println!("inspect:");
+            println!("  verify <file.lang>...             check the files and report each reserved word");
+            println!();
+            println!("legacy (earlier stages of the project):");
+            println!("  load <files..> -- <prog> / run <prog> / native / bootstrap / risc / asm <file>");
             ExitCode::SUCCESS
         }
         // それ以外は eval として扱う(ファイル列 + -- <term>)。
@@ -66,16 +67,16 @@ fn main() -> ExitCode {
 }
 
 /// 既定動作: `[--prelude] <file.lang>...`
-/// 言語本文(定義+コンパイラ+証明)を読み込み(= カーネル型検査を通る)、その言語が定義した
-/// `main : List Nat → (List Nat | Nat)` を **stdin** に適用して正規化し、結果を **stdout** に出す。
-/// 実行経路は `(main <stdin>)` 固定。任意項は受け付けない(言語バイパスのズルを封じる)。
-/// 入出力は List Nat(各要素=バイト)。出力が Nat なら 10 進、List なら生バイトで書く。
+/// 言語本文(定義+コンパイラ+証明)を読み込み(= カーネル型検査=証明検査)、`(compiler prog)`
+/// を正規化して **固定ターゲット RProg(公理1 の RISC)** のコードを取り出し、**実機 RISC VM** で
+/// 実行する。実行はカーネル正規化(reflective)ではなく実機 VM。コンパイル先は言語ファイルが
+/// 定義できない(システムが RProg に固定)。stdin→入力(RIn)、出力=ROut。
 /// 基底は RISC 一式が既定。`--prelude` で prelude のみに切替(自動フォールバックはしない)。
 fn run_eval(rest: &[String]) -> ExitCode {
-    use compiler_proof::kernel::env::Env;
-    use compiler_proof::kernel::nterm::{napp, nconst, NTerm};
-    use compiler_proof::kernel::reduce::normalize;
-    use compiler_proof::kernel::term::{show, spine, Term};
+    use affidavit::kernel::env::Env;
+    use affidavit::kernel::nterm::{napp, nconst};
+    use affidavit::kernel::reduce::normalize;
+    use affidavit::metacc::reflect_rprog;
     use std::io::{Read, Write};
 
     let (use_risc, files) = match rest.first().map(String::as_str) {
@@ -84,7 +85,7 @@ fn run_eval(rest: &[String]) -> ExitCode {
         _ => (true, rest),
     };
     if files.is_empty() {
-        eprintln!("usage: compiler-proof [--prelude] <file.lang>...   (stdin → main → stdout)");
+        eprintln!("usage: affidavit [--prelude] <file.lang>...   (stdin → main → stdout)");
         return ExitCode::FAILURE;
     }
 
@@ -104,74 +105,54 @@ fn run_eval(rest: &[String]) -> ExitCode {
         let mut env = if use_risc {
             loader::load_risc()?
         } else {
-            compiler_proof::meta::prelude::base_env()
+            affidavit::meta::prelude::base_env()
         };
         for s in &srcs {
-            compiler_proof::sexp::load_str(&mut env, s)?;
+            affidavit::sexp::load_user_str(&mut env, s)?;
         }
         Ok(env)
     };
     let env = match build(use_risc) {
         Ok(e) => e,
         Err(e) => {
+            eprintln!("REJECTED: a sworn statement failed the kernel check. main was not run.");
             eprintln!("{}", e);
             return ExitCode::FAILURE;
         }
     };
-    // run の要件: 予約語の契約(main/spec/correct/complete)をすべて満たすこと。
+    // run の要件: 予約語の契約(main/spec/compiler/embed/satisfaction/complete)をすべて満たすこと。
     let status = contract_status(&env);
     let missing: Vec<&str> = status.iter().filter(|(_, ok)| !ok).map(|(n, _)| *n).collect();
     if !missing.is_empty() {
-        eprintln!("error: run の要件を満たしていません(予約語が不足/不正): {}", missing.join(", "));
-        eprintln!("  必要: main(エントリ) / spec(仕様) / correct(=spec を実装, Eq 型) / complete(cm 還元, Eq 型)");
-        eprintln!("  `verify` で詳細を確認できます。");
+        eprintln!("REJECTED: missing or ill-typed reserved words: {}. main was not run.", missing.join(", "));
+        eprintln!("  required: main / spec / compiler (into RProg) / embed / satisfaction / complete");
+        eprintln!("  `affidavit verify <files>` shows the details.");
         return ExitCode::FAILURE;
     }
 
-    // stdin を生バイトで読み、List Nat(各要素=バイト値)へ。
+    // コンパイル: (compiler prog) を正規化して RISC プログラム RProg を得る(= コード本体だけ。
+    // 実行トレースではないので軽い)。これを実機 RISC VM(公理1)に反映して走らせる。
+    // 実行そのものはカーネル正規化(reflective)ではなく実機 VM が行う。
+    let rprog = normalize(&env, &napp(nconst("compiler"), nconst("main")).lower());
+    let machine = match reflect_rprog(&env, &rprog) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("reflect compiler output: {}", e);
+            return ExitCode::FAILURE;
+        }
+    };
+
+    // I/O は RIn/ROut。stdin の各バイトを VM の入力(RIn が読む)に載せ、ROut の各語を 1 バイトで出す。
     let mut input_bytes: Vec<u8> = Vec::new();
     let _ = std::io::stdin().read_to_end(&mut input_bytes);
-    let nat = |n: u8| -> NTerm {
-        let mut t = nconst("O");
-        for _ in 0..n {
-            t = napp(nconst("S"), t);
-        }
-        t
-    };
-    let mut inp = nconst("nil");
-    for &b in input_bytes.iter().rev() {
-        inp = napp(napp(nconst("cons"), nat(b)), inp);
-    }
-
-    // 実行経路は固定: (main <stdin>) を正規化する。
-    let term = napp(nconst("main"), inp);
-    let value = normalize(&env, &term.lower());
-
-    // 出力: Nat なら 10 進+改行、List Nat なら生バイト、それ以外は項を表示。
-    if let Some(n) = driver::nat_to_u64(&env, &value) {
-        println!("{}", n);
-        return ExitCode::SUCCESS;
-    }
-    let mut cur = value.clone();
-    let mut out: Vec<u8> = Vec::new();
-    let is_list = loop {
-        let (head, a) = spine(&cur);
-        match &head {
-            Term::Const(c) if c == "nil" => break true,
-            Term::Const(c) if c == "cons" && a.len() == 2 => match driver::nat_to_u64(&env, &a[0]) {
-                Some(x) => {
-                    out.push((x & 0xff) as u8);
-                    cur = a[1].clone();
-                }
-                None => break false,
-            },
-            _ => break false,
-        }
-    };
-    if is_list {
-        let _ = std::io::stdout().write_all(&out);
-    } else {
-        println!("{}", show(&value));
+    let words: Vec<i64> = input_bytes.iter().map(|&b| b as i64).collect();
+    let mut vm = Vm::new(words);
+    vm.run(&machine, 100_000_000);
+    // 出力テープの各語を 1 バイトとして stdout へ(入力と対称。256 以上は下位 8 ビット)。
+    let bytes: Vec<u8> = vm.output.iter().map(|&w| w as u8).collect();
+    let mut stdout = std::io::stdout().lock();
+    if stdout.write_all(&bytes).and_then(|_| stdout.flush()).is_err() {
+        return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
 }
@@ -181,7 +162,7 @@ fn run_eval(rest: &[String]) -> ExitCode {
 /// その上で、ユーザーが定義した `Eq` 型の def(= 正当性 `*_correct`/完全性 `*_fwd_sim` 等の
 /// 定理)を列挙する。ロードに失敗すれば証明が不正 = 検証失敗。実行(main)はしない。
 fn run_verify(rest: &[String]) -> ExitCode {
-    use compiler_proof::kernel::term::{show, spine, Term};
+    use affidavit::kernel::term::{show, spine, Term};
     use std::collections::HashSet;
 
     let (use_risc, files) = match rest.first().map(String::as_str) {
@@ -190,7 +171,7 @@ fn run_verify(rest: &[String]) -> ExitCode {
         _ => (true, rest),
     };
     if files.is_empty() {
-        eprintln!("usage: compiler-proof verify [--prelude] <file.lang>...");
+        eprintln!("usage: affidavit verify [--prelude] <file.lang>...");
         return ExitCode::FAILURE;
     }
 
@@ -203,7 +184,7 @@ fn run_verify(rest: &[String]) -> ExitCode {
             }
         }
     } else {
-        compiler_proof::meta::prelude::base_env()
+        affidavit::meta::prelude::base_env()
     };
     // 基底のシンボルを記録(ユーザー定義の定理だけを抽出するため)。
     let base_keys: HashSet<String> = env.decls.keys().cloned().collect();
@@ -216,8 +197,8 @@ fn run_verify(rest: &[String]) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        if let Err(e) = compiler_proof::sexp::load_str(&mut env, &src) {
-            eprintln!("✗ 検証失敗(型検査を通らない = 証明が不正): {}: {}", f, e);
+        if let Err(e) = affidavit::sexp::load_user_str(&mut env, &src) {
+            eprintln!("✗ REJECTED (a sworn statement failed the kernel check): {}: {}", f, e);
             return ExitCode::FAILURE;
         }
     }
@@ -247,53 +228,140 @@ fn run_verify(rest: &[String]) -> ExitCode {
     }
     thms.sort();
 
-    println!("✓ ロード成功 = カーネルが全 def を型検査(含まれる証明はすべて検証済み)");
+    println!("✓ loaded: the kernel type-checked every definition (every proof in these files is valid)");
     // run の要件(予約語の契約)。
     let status = contract_status(&env);
-    println!("run 要件(予約語の契約):");
+    println!("reserved words:");
     for (name, ok) in &status {
         let mark = if *ok { "✓" } else { "✗" };
         let note = match *name {
-            "main" => "エントリ List Nat → 出力",
-            "spec" => "陽な仕様(言語の意味)",
-            "correct" => "コンパイラ正当性(Eq 型・spec を実装)",
-            _ => "完全性(Eq 型・cm 還元)",
+            "main" => "the program, written in your language",
+            "spec" => "the meaning of your language",
+            "compiler" => "your syntax -> RProg (the fixed RISC machine)",
+            "embed" => "the fixed Minsky machine CP -> your language",
+            "satisfaction" => "proof of Sat _ compiler spec (compiled RISC run = spec)",
+            _ => "proof of Complete _ embed spec (every Minsky step is reproduced)",
         };
-        println!("  {} {:<8} {}", mark, name, note);
+        println!("  {} {:<12} {}", mark, name, note);
     }
     let runnable = status.iter().all(|(_, ok)| *ok);
-    println!("  → run {}", if runnable { "可能" } else { "不可(要件不足)" });
+    println!("  -> {}", if runnable { "may run" } else { "may NOT run (missing or ill-typed reserved words)" });
     // 参考: 検証済みの Eq 型定理一覧。
-    println!("検証済みの定理({} 件): {}", thms.len(),
+    println!("checked theorems ({}): {}", thms.len(),
         thms.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>().join(", "));
     if runnable { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
-/// 予約語の契約。run できる要件 = これら4つがすべて満たされること。
-///   main     : エントリ(List Nat → 出力)。
+/// 予約語の契約。run できる要件 = これら5つがすべて満たされること。
+///   prog     : 言語で書いたプログラム(AST)。実行 = (compiler prog) を固定 RISC で走らせる。
 ///   spec     : 陽な仕様(言語の意味)。
-///   correct  : コンパイラ正当性(Eq 型で `spec` を参照。問題ではなく「仕様を正しく実装」)。
-///   complete : 完全性(Eq 型で `cm` の実行 `crun`/`cstep` を参照 = cm からの還元)。
-fn contract_status(env: &compiler_proof::kernel::env::Env) -> [(&'static str, bool); 4] {
+///   compiler : コンパイラ。**終域は固定ターゲット `RProg`(公理1 の RISC)**。言語が自前の
+///              ターゲットを定義することは許さない(コンパイル先はシステムが固定する)。
+///   satisfaction : 正準命題 `Sat Src compiler spec`(= ∀ fuel p s. run fuel (compiler p) s = spec …)
+///                  の証明。命題は spec/compiler から一意に決まり(作者は書かない)、型が正準形と
+///                  定義的に等しいことを `conv` で検査する(空虚・捏造を排除)。
+///   embed    : 翻訳機。**フレームワーク固定の基準 TC モデル(2カウンタ Minsky 機械 `CP`)**を
+///              自言語のプログラムへ写す関数(型 `CP → <compiler の定義域>`)。TC 基準は作者が
+///              偽造できないよう共有層 `risc.lang` に固定し、その翻訳だけを作者が与える。
+///   complete : 完全性。型が**正準述語 `Complete Prg embed spec cost`**(共有層 `risc_bridge.lang`、
+///              = ∀ Minsky p s. spec(cost)(embed p)(cEnc s) の観測 = Minsky の 1 ステップ)の形で、
+///              予約語 `embed` と言語 `spec` を参照。命題は emb/spec から決まり作者は証明だけ。Minsky が TC ゆえ自言語も TC。
+fn contract_status(env: &affidavit::kernel::env::Env) -> [(&'static str, bool); 6] {
     [
         ("main", env.get("main").is_some()),
         ("spec", env.get("spec").is_some()),
-        ("correct", eq_thm_mentions(env, "correct", &["spec"])),
-        ("complete", eq_thm_mentions(env, "complete", &["crun", "cstep", "cm"])),
+        ("compiler", compiler_targets_rprog(env)),
+        ("embed", embed_translates_minsky(env)),
+        ("satisfaction", satisfaction_is_canonical(env)),
+        ("complete", complete_is_canonical(env)),
     ]
 }
 
-/// `name` が「∀ を剥がすと頭が Eq の定理」で、その型が needles のいずれかをトークンとして含むか。
-fn eq_thm_mentions(
-    env: &compiler_proof::kernel::env::Env,
-    name: &str,
-    needles: &[&str],
-) -> bool {
-    use compiler_proof::kernel::term::{show, spine, Term};
-    let Some(ty) = env.type_of_const(name) else {
+/// `embed` が「フレームワーク固定の基準 TC モデル `CP`(2カウンタ Minsky 機械)を自言語の
+/// complete が「正準完全性述語 `Complete`(共有層 `risc_bridge.lang` で固定)を、予約語 `embed` と
+/// 言語 `spec` に適用した命題」の証明であることを検査する。`Complete Prg embed spec cost` =
+/// 「∀ Minsky p s. spec(cost)(embed p)(cEnc s) のスナップショット = Minsky の 1 ステップ」。
+/// 型の頭が `Complete` で引数に `embed`/`spec` を含むこと ⇒ 基準 TC モデル・符号化・観測は偽造不能。
+fn complete_is_canonical(env: &affidavit::kernel::env::Env) -> bool {
+    use affidavit::kernel::reduce::conv;
+    use affidavit::kernel::term::{spine, Term};
+    // Prg = compiler の定義域(自言語のプログラム型)。
+    let Some(Term::Pi(_, cdom, _)) = env.type_of_const("compiler") else {
         return false;
     };
-    let mut t = ty.clone();
+    let prg = (*cdom).clone();
+    // complete の型 = (Complete Prg emb exec cost) の形で、頭・各引数を conv で厳密一致検査。
+    // (「どこかに embed がある」ではなく、第1=Prg・第2=embed・第3=spec と定義的に等しいこと。)
+    let Some(ty) = env.type_of_const("complete") else {
+        return false;
+    };
+    let (head, args) = spine(&ty);
+    matches!(head, Term::Const(ref c) if c == "Complete")
+        && args.len() >= 3
+        && conv(env, &args[0], &prg)
+        && conv(env, &args[1], &Term::Const("embed".into()))
+        && conv(env, &args[2], &Term::Const("spec".into()))
+}
+
+/// プログラム型(= `compiler` の定義域)へ写す関数」であることを検査する。基準モデルは共有層に
+/// 固定されているので、作者は翻訳を与えるだけ(偽の TC モデルを持ち込めない)。
+fn embed_translates_minsky(env: &affidavit::kernel::env::Env) -> bool {
+    use affidavit::kernel::term::{spine, Term};
+    // embed : CP → D
+    let Some(Term::Pi(_, dom, cod)) = env.type_of_const("embed") else {
+        return false;
+    };
+    // 定義域は固定 Minsky プログラム CP
+    if !matches!(spine(&dom).0, Term::Const(ref c) if c == "CP") {
+        return false;
+    }
+    // 終域は compiler の定義域(= 自言語のプログラム型)に一致
+    let Some(Term::Pi(_, cdom, _)) = env.type_of_const("compiler") else {
+        return false;
+    };
+    matches!((spine(&cod).0, spine(&cdom).0),
+        (Term::Const(a), Term::Const(b)) if a == b)
+}
+
+/// `compiler` が存在し、その終域(∀ を剥がした最終戻り型)が固定ターゲット `RProg`(公理1)か。
+/// satisfaction が「正準命題」かを検証する。命題は作者が自由に書くものではなく、
+/// **`spec` と `compiler`(と固定機械 `run`)から一意に決まる**べき ―― 共有層の述語
+/// `Sat Src compiler spec`(= ∀ fuel p s. run fuel (compiler p) s = spec fuel p s)が
+/// その正準形。Src は `compiler : Src → RProg` の定義域から取る。`satisfaction` の型が
+/// この正準命題と**定義的に等しい**ことを `conv` で確認する(空虚・捏造命題を排除)。
+fn satisfaction_is_canonical(env: &affidavit::kernel::env::Env) -> bool {
+    use affidavit::kernel::reduce::conv;
+    use affidavit::kernel::term::Term;
+    use std::rc::Rc;
+    // 前提: 正準述語 Sat と spec が存在
+    if env.get("Sat").is_none() || env.get("spec").is_none() {
+        return false;
+    }
+    // Src = compiler の定義域(compiler : Src → RProg)
+    let Some(Term::Pi(_, dom, _)) = env.type_of_const("compiler") else {
+        return false;
+    };
+    // expected = (Sat Src compiler spec)
+    let app = |f: Term, a: Term| Term::App(Rc::new(f), Rc::new(a));
+    let expected = app(
+        app(
+            app(Term::Const("Sat".into()), (*dom).clone()),
+            Term::Const("compiler".into()),
+        ),
+        Term::Const("spec".into()),
+    );
+    let Some(actual) = env.type_of_const("satisfaction") else {
+        return false;
+    };
+    conv(env, &actual, &expected)
+}
+
+fn compiler_targets_rprog(env: &affidavit::kernel::env::Env) -> bool {
+    use affidavit::kernel::term::{spine, Term};
+    let Some(ty) = env.type_of_const("compiler") else {
+        return false;
+    };
+    let mut t = ty;
     loop {
         let next = if let Term::Pi(_, _, body) = &t {
             Some((**body).clone())
@@ -305,19 +373,12 @@ fn eq_thm_mentions(
             None => break,
         }
     }
-    if !matches!(spine(&t).0, Term::Const(ref c) if c == "Eq") {
-        return false;
-    }
-    let s = show(&ty);
-    let is_ident = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
-    needles
-        .iter()
-        .any(|n| s.split(|c: char| !is_ident(c)).any(|tok| tok == *n))
+    matches!(spine(&t).0, Term::Const(ref c) if c == "RProg")
 }
 
 fn run_asm(args: &[String]) -> ExitCode {
     let Some(path) = args.get(2) else {
-        eprintln!("usage: compiler-proof asm <file.s> [input ...]");
+        eprintln!("usage: affidavit asm <file.s> [input ...]");
         return ExitCode::FAILURE;
     };
     let src = match std::fs::read_to_string(path) {
@@ -343,10 +404,10 @@ fn run_asm(args: &[String]) -> ExitCode {
 
 fn run_via(
     args: &[String],
-    f: fn(&compiler_proof::kernel::env::Env, &str) -> Result<Vec<i64>, String>,
+    f: fn(&affidavit::kernel::env::Env, &str) -> Result<Vec<i64>, String>,
 ) -> ExitCode {
     let Some(prog) = args.get(2) else {
-        eprintln!("usage: compiler-proof native <prog>");
+        eprintln!("usage: affidavit native <prog>");
         return ExitCode::FAILURE;
     };
     match f(&proven_env(), prog) {
@@ -365,12 +426,12 @@ fn run_via(
 fn run_load(args: &[String]) -> ExitCode {
     let rest = &args[2..];
     let Some(sep) = rest.iter().position(|a| a == "--") else {
-        eprintln!("usage: compiler-proof load <files..> -- <prog>");
+        eprintln!("usage: affidavit load <files..> -- <prog>");
         return ExitCode::FAILURE;
     };
     let files: Vec<std::path::PathBuf> = rest[..sep].iter().map(Into::into).collect();
     let Some(prog) = rest.get(sep + 1) else {
-        eprintln!("usage: compiler-proof load <files..> -- <prog>");
+        eprintln!("usage: affidavit load <files..> -- <prog>");
         return ExitCode::FAILURE;
     };
     if files.is_empty() {
@@ -401,10 +462,10 @@ fn run_load(args: &[String]) -> ExitCode {
 
 /// `risc <prog>`: カーネル内で定義した codegen(`rgen`)の出力を実機 P0 VM で実行。
 fn run_risc(args: &[String]) -> ExitCode {
-    use compiler_proof::kernel::nterm::{napp, nconst, NTerm};
-    use compiler_proof::metacc::reflect_rprog;
+    use affidavit::kernel::nterm::{napp, nconst, NTerm};
+    use affidavit::metacc::reflect_rprog;
     let Some(prog) = args.get(2) else {
-        eprintln!("usage: compiler-proof risc <prog>");
+        eprintln!("usage: affidavit risc <prog>");
         return ExitCode::FAILURE;
     };
     let env = match loader::load_risc() {
@@ -436,9 +497,9 @@ fn run_risc(args: &[String]) -> ExitCode {
 }
 
 fn run_bootstrap(args: &[String]) -> ExitCode {
-    use compiler_proof::metacc;
+    use affidavit::metacc;
     let Some(prog) = args.get(2) else {
-        eprintln!("usage: compiler-proof bootstrap <prog>");
+        eprintln!("usage: affidavit bootstrap <prog>");
         return ExitCode::FAILURE;
     };
     let env = proven_env();

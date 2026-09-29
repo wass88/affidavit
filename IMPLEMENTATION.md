@@ -1,4 +1,4 @@
-# compiler-proof — 実装計画
+# Affidavit — 実装計画
 
 > 設計(DESIGN/PROOF/BOOTSTRAP/DECISIONS)を Rust 実装に落とす詳細計画。
 > 各 Phase は「主要型 → 実装手順 → 完了条件(DoD) → テスト」で構成。

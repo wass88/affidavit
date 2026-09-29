@@ -1,10 +1,10 @@
 //! P1 DoD: CIC カーネルが計算・等式・構造帰納・positivity を正しく扱う。
 
-use compiler_proof::kernel::check::check;
-use compiler_proof::kernel::env::{Decl, Env};
-use compiler_proof::kernel::inductive::{declare, install_equality, NCtorDecl, NIndDecl};
-use compiler_proof::kernel::nterm::*;
-use compiler_proof::kernel::reduce::{conv, normalize};
+use affidavit::kernel::check::check;
+use affidavit::kernel::env::{Decl, Env};
+use affidavit::kernel::inductive::{declare, install_equality, NCtorDecl, NIndDecl};
+use affidavit::kernel::nterm::*;
+use affidavit::kernel::reduce::{conv, normalize};
 
 /// 自然数リテラル S(S(...O))。
 fn nat(n: u32) -> NTerm {

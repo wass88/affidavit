@@ -17,6 +17,8 @@ pub enum Instr {
     Add(Reg, Reg, Reg),
     /// `rd = ra - rb`
     Sub(Reg, Reg, Reg),
+    /// `rd = max(ra - rb, 0)`(自然数の切り捨て減算。カーネルの `RSub` = monus に忠実)
+    Monus(Reg, Reg, Reg),
     /// `rd = ra * rb`
     Mul(Reg, Reg, Reg),
     /// `rd = M[ra]`

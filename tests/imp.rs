@@ -9,12 +9,12 @@
 //!    意味と常に一致する」前方シミュレーション定理。`load_str` が成功する
 //!    = この定理がカーネル(CIC 断片 + 再帰子)で型検査を通った = 検証済み。
 
-use compiler_proof::driver::nat_to_u64;
-use compiler_proof::kernel::env::Env;
-use compiler_proof::kernel::nterm::{napp, nconst, NTerm};
-use compiler_proof::kernel::reduce::normalize;
-use compiler_proof::meta::loader;
-use compiler_proof::sexp;
+use affidavit::driver::nat_to_u64;
+use affidavit::kernel::env::Env;
+use affidavit::kernel::nterm::{napp, nconst, NTerm};
+use affidavit::kernel::reduce::normalize;
+use affidavit::meta::loader;
+use affidavit::sexp;
 
 /// risc 環境(arith/prelude を含む)に imp.lang を載せた環境。
 /// この `load_str` の成功 = compileS_correct(∀ 適合定理)が型検査を通った証拠。

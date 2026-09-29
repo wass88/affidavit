@@ -11,13 +11,13 @@
 //! forward simulation の形式証明(メモリ–スタック不変量+pc 連接が必要)、および
 //! 性能上スケールする反射的実行は将来枠。基盤補題 eqb_refl/get_upd_same は arith.lang に整備済み。
 
-use compiler_proof::driver::{nat_to_u64, parse_prog};
-use compiler_proof::kernel::env::Env;
-use compiler_proof::kernel::nterm::*;
-use compiler_proof::kernel::reduce::normalize;
-use compiler_proof::meta::loader;
-use compiler_proof::metacc::reflect_rprog;
-use compiler_proof::reg::{Halt, Vm};
+use affidavit::driver::{nat_to_u64, parse_prog};
+use affidavit::kernel::env::Env;
+use affidavit::kernel::nterm::*;
+use affidavit::kernel::reduce::normalize;
+use affidavit::meta::loader;
+use affidavit::metacc::reflect_rprog;
+use affidavit::reg::{Halt, Vm};
 
 fn env() -> Env {
     loader::load_risc().expect("risc model (incl. kernel-checked rrun demo) must load")
@@ -147,8 +147,8 @@ fn kernel_codegen_runs_on_real_vm() {
 /// 同型性: 命令の種類と並びが一致(即値ベースは rgen=2 / codegen=100 で異なるため除く)。
 #[test]
 fn kernel_codegen_shape_matches_rust() {
-    use compiler_proof::driver::compile_to_stack;
-    use compiler_proof::metacc::codegen;
+    use affidavit::driver::compile_to_stack;
+    use affidavit::metacc::codegen;
     let env = env();
     for p in ["7", "2+3", "1+2*3", "9*9"] {
         let e = parse_prog(p).unwrap();

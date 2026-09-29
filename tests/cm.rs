@@ -8,12 +8,12 @@
 //! `load_str` の成功 = これらが CIC 断片カーネルで型検査済み = 検証済み。
 //! カウンタ機械は 2 レジスタで TC(Minsky 1967)なので、本枠組みは TC。
 
-use compiler_proof::driver::nat_to_u64;
-use compiler_proof::kernel::env::Env;
-use compiler_proof::kernel::nterm::{napp, nconst, NTerm};
-use compiler_proof::kernel::reduce::normalize;
-use compiler_proof::meta::prelude::base_env;
-use compiler_proof::sexp;
+use affidavit::driver::nat_to_u64;
+use affidavit::kernel::env::Env;
+use affidavit::kernel::nterm::{napp, nconst, NTerm};
+use affidavit::kernel::reduce::normalize;
+use affidavit::meta::prelude::base_env;
+use affidavit::sexp;
 
 /// 標準環境(prelude のみ)に cm.lang を載せた環境(自己完結)。
 fn cm_env() -> Env {

@@ -7,12 +7,12 @@
 //! **∀ 適合証明 compile_correct/run_correct/digitSum_spec** がカーネル(CIC 断片)で
 //! 型検査を通った = 検証済みであることの証拠。
 
-use compiler_proof::driver::nat_to_u64;
-use compiler_proof::kernel::env::Env;
-use compiler_proof::kernel::nterm::{napp, nconst, NTerm};
-use compiler_proof::kernel::reduce::normalize;
-use compiler_proof::meta::prelude::base_env;
-use compiler_proof::sexp;
+use affidavit::driver::nat_to_u64;
+use affidavit::kernel::env::Env;
+use affidavit::kernel::nterm::{napp, nconst, NTerm};
+use affidavit::kernel::reduce::normalize;
+use affidavit::meta::prelude::base_env;
+use affidavit::sexp;
 
 /// 標準環境(prelude のみ)に digitsum.lang を載せた環境。依存はこれだけ = 自己完結。
 fn ds_env() -> Env {
@@ -29,17 +29,15 @@ fn pipeline_is_complete_and_verified() {
     // ① 言語
     assert!(env.get("Pat").is_some(), "問題に最適化した言語");
     // ② 陽な仕様(意味の定義)
-    assert!(env.get("peval").is_some(), "構造的インタプリタ(陽な仕様)");
     assert!(env.get("spec").is_some());
     // ③ コンパイラ
-    assert!(env.get("compile").is_some(), "Pat → スタックコード TProg");
+    assert!(env.get("compiler").is_some(), "Pat → スタックコード TProg(予約語 compiler)");
     assert!(env.get("texec").is_some(), "実行する機械");
     // ④ ∀ 適合証明(型検査済み = カーネル検証済み)
     assert!(
-        env.get("compile_correct").is_some(),
-        "∀ p k s. texec(compile p k) = texec k (peval p) — 前方シミュレーション"
+        env.get("satisfaction").is_some(),
+        "correct = satisfy(spec, compiler): ∀ p k s. texec(compiler p k)=texec k (spec p)"
     );
-    assert!(env.get("correct").is_some(), "∀ p inp. run = spec (correct)");
     // ⑤ 問題への適合: run digitSum (c0::c1::_) = (c0-48)+(c1-48)
     assert!(
         env.get("digitSum_spec").is_some(),

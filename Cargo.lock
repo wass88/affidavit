@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "compiler-proof"
+name = "affidavit"
 version = "0.1.0"

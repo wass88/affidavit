@@ -1,6 +1,6 @@
 //! P0 DoD: Layer0 レジスタマシンが手書き命令列を正しく実行する。
 
-use compiler_proof::reg::{asm, Halt, Vm};
+use affidavit::reg::{asm, Halt, Vm};
 
 fn run(src: &str, input: Vec<i64>) -> (Halt, Vec<i64>) {
     let prog = asm::assemble(src).expect("assemble");

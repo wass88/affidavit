@@ -13,8 +13,8 @@
 (def sstep (-> RI (-> RState RState))
   (lambda ((i RI) (S0 RState))
     (RState_rec (lambda (_ RState) RState)
-      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (hlt Bool))
-        (exec1 regs mem pc out i))
+      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (inp List) (out List) (hlt Bool))
+        (exec1 regs mem pc inp out i))
       S0)))
 
 ; 命令列を左から畳み込む構造的実行器。

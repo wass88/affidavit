@@ -2,9 +2,9 @@
 //! ユーザー成果物(.lang/.compiler/.proof)をファイル/文字列から読み、
 //! 固定ゴールに対する証明検査を経て初めて実行できることを確認する。
 
-use compiler_proof::driver;
-use compiler_proof::kernel::env::Env;
-use compiler_proof::meta::loader;
+use affidavit::driver;
+use affidavit::kernel::env::Env;
+use affidavit::meta::loader;
 use std::path::PathBuf;
 
 fn lang_dir() -> PathBuf {
@@ -70,7 +70,7 @@ fn missing_proof_is_rejected() {
 /// ファイルから読んだ環境と Rust ビルダー環境が同じ結果を出す(整合性)。
 #[test]
 fn loader_matches_rust_builder() {
-    use compiler_proof::meta::{adder, base_env};
+    use affidavit::meta::{adder, base_env};
     let mut rust_env = base_env();
     adder::install(&mut rust_env, true).unwrap();
     let loaded = loader::load_adder(true).unwrap();

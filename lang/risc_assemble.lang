@@ -9,24 +9,24 @@
 (def rpc (-> RState Nat)
   (lambda (s RState)
     (RState_rec (lambda (_ RState) Nat)
-      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (hlt Bool)) pc)
+      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (inp List) (out List) (hlt Bool)) pc)
       s)))
 
 (def rhlt (-> RState Bool)
   (lambda (s RState)
     (RState_rec (lambda (_ RState) Bool)
-      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (hlt Bool)) hlt)
+      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (inp List) (out List) (hlt Bool)) hlt)
       s)))
 
 ; RState の η(単一構成子なので再帰子で証明できる): st の各射影を組み直すと元に戻る。
 ; これで「任意状態 s」を「st (rregs s) … 形」へ書き換えられ、命令 sim 補題を s に適用できる。
 (def rstate_eta
-  (forall (s RState) (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) s))
+  (forall (s RState) (Eq RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s)) s))
   (lambda (s RState)
     (RState_rec
-      (lambda (s RState) (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) s))
-      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (hlt Bool))
-        (refl RState (st regs mem pc out hlt)))
+      (lambda (s RState) (Eq RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s)) s))
+      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (inp List) (out List) (hlt Bool))
+        (refl RState (st regs mem pc inp out hlt)))
       s)))
 
 ; プログラム連接の結合律
@@ -88,8 +88,8 @@
   (forall (s RState) (forall (n Nat)
     (Eq Nat (get (rregs (srun (snip (push n)) s)) O) (S (get (rregs s) O)))))
   (lambda ((s RState) (n Nat))
-    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
-      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+    (J RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s)) x)))
         (Eq Nat (get (rregs (srun (snip (push n)) x)) O) (S (get (rregs x) O))))
       (plus_1r (get (rregs s) O))
       s
@@ -99,8 +99,8 @@
   (forall (s RState)
     (Eq Nat (get (rregs (srun (snip addop) s)) O) (S (pred (pred (get (rregs s) O))))))
   (lambda (s RState)
-    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
-      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+    (J RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s)) x)))
         (Eq Nat (get (rregs (srun (snip addop) x)) O) (S (pred (pred (get (rregs x) O))))))
       (plus_1r (pred (pred (get (rregs s) O))))
       s
@@ -110,8 +110,8 @@
   (forall (s RState)
     (Eq Nat (get (rregs (srun (snip mulop) s)) O) (S (pred (pred (get (rregs s) O))))))
   (lambda (s RState)
-    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
-      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+    (J RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s)) x)))
         (Eq Nat (get (rregs (srun (snip mulop) x)) O) (S (pred (pred (get (rregs x) O))))))
       (plus_1r (pred (pred (get (rregs s) O))))
       s
@@ -226,11 +226,11 @@
   (lambda ((s RState) (n Nat) (stk List)
            (hge (Eq Bool (leb (S O) (get (rregs s) O)) true))
            (hstk (Eq Bool (stkmem (rmem s) stk (get (rregs s) O)) true)))
-    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
-      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+    (J RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s)) x)))
         (Eq Bool (stkmem (rmem (srun (snip (push n)) x)) (cons n stk)
                          (get (rregs (srun (snip (push n)) x)) O)) true))
-      (sim_push (rregs s) (rmem s) (rpc s) (rout s) (rhlt s) n stk
+      (sim_push (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s) n stk
         (lt_pred_self (get (rregs s) O) hge) hstk)
       s (rstate_eta s))))
 
@@ -243,11 +243,11 @@
   (lambda ((s RState) (b Nat) (a Nat) (rest List)
            (hlo (Eq Bool (leb (S O) (pred (pred (get (rregs s) O)))) true))
            (hstk (Eq Bool (stkmem (rmem s) (cons b (cons a rest)) (get (rregs s) O)) true)))
-    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
-      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+    (J RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s)) x)))
         (Eq Bool (stkmem (rmem (srun (snip addop) x)) (cons (plus a b) rest)
                          (get (rregs (srun (snip addop) x)) O)) true))
-      (sim_addop (rregs s) (rmem s) (rpc s) (rout s) (rhlt s) b a rest hlo hstk)
+      (sim_addop (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s) b a rest hlo hstk)
       s (rstate_eta s))))
 
 (def sim_mulop_s
@@ -259,11 +259,11 @@
   (lambda ((s RState) (b Nat) (a Nat) (rest List)
            (hlo (Eq Bool (leb (S O) (pred (pred (get (rregs s) O)))) true))
            (hstk (Eq Bool (stkmem (rmem s) (cons b (cons a rest)) (get (rregs s) O)) true)))
-    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
-      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+    (J RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s)) x)))
         (Eq Bool (stkmem (rmem (srun (snip mulop) x)) (cons (times a b) rest)
                          (get (rregs (srun (snip mulop) x)) O)) true))
-      (sim_mulop (rregs s) (rmem s) (rpc s) (rout s) (rhlt s) b a rest hlo hstk)
+      (sim_mulop (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s) b a rest hlo hstk)
       s (rstate_eta s))))
 
 ; ★★ sim_body: 任意 e に対する body レベル ∀ forward simulation。
@@ -415,22 +415,22 @@
 ; --- 出力テープの追跡(body は出力しない / finish が結果を 1 つ出力する)---
 (def rout_push (forall (s RState) (forall (n Nat) (Eq List (rout (srun (snip (push n)) s)) (rout s))))
   (lambda ((s RState) (n Nat))
-    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
-      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+    (J RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s)) x)))
         (Eq List (rout (srun (snip (push n)) x)) (rout x)))
       (refl List (rout s)) s (rstate_eta s))))
 
 (def rout_addop (forall (s RState) (Eq List (rout (srun (snip addop) s)) (rout s)))
   (lambda (s RState)
-    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
-      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+    (J RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s)) x)))
         (Eq List (rout (srun (snip addop) x)) (rout x)))
       (refl List (rout s)) s (rstate_eta s))))
 
 (def rout_mulop (forall (s RState) (Eq List (rout (srun (snip mulop) s)) (rout s)))
   (lambda (s RState)
-    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
-      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+    (J RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s)) x)))
         (Eq List (rout (srun (snip mulop) x)) (rout x)))
       (refl List (rout s)) s (rstate_eta s))))
 
@@ -441,8 +441,8 @@
       (rout (srun (rcons (RSet (S (S O)) (S O)) (rcons (RSub O O (S (S O))) (rcons (RLd (S (S (S (S (S O))))) O) (rcons (ROut (S (S (S (S (S O)))))) (rcons RHlt rnil))))) s))
       (cons (rmem s (pred (get (rregs s) O))) (rout s))))
   (lambda (s RState)
-    (J RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s))
-      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rout s) (rhlt s)) x)))
+    (J RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s))
+      (lambda ((x RState) (_ (Eq RState (st (rregs s) (rmem s) (rpc s) (rInp s) (rout s) (rhlt s)) x)))
         (Eq List
           (rout (srun (rcons (RSet (S (S O)) (S O)) (rcons (RSub O O (S (S O))) (rcons (RLd (S (S (S (S (S O))))) O) (rcons (ROut (S (S (S (S (S O)))))) (rcons RHlt rnil))))) x))
           (cons (rmem x (pred (get (rregs x) O))) (rout x))))

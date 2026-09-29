@@ -78,6 +78,7 @@ fn parse_instr(line: &str, labels: &HashMap<String, usize>) -> Result<Instr, Str
         "MOV" => Instr::Mov(parse_reg(arg(1)?)?, parse_reg(arg(2)?)?),
         "ADD" => Instr::Add(parse_reg(arg(1)?)?, parse_reg(arg(2)?)?, parse_reg(arg(3)?)?),
         "SUB" => Instr::Sub(parse_reg(arg(1)?)?, parse_reg(arg(2)?)?, parse_reg(arg(3)?)?),
+        "MONUS" => Instr::Monus(parse_reg(arg(1)?)?, parse_reg(arg(2)?)?, parse_reg(arg(3)?)?),
         "MUL" => Instr::Mul(parse_reg(arg(1)?)?, parse_reg(arg(2)?)?, parse_reg(arg(3)?)?),
         "LD" => Instr::Ld(parse_reg(arg(1)?)?, parse_reg(arg(2)?)?),
         "ST" => Instr::St(parse_reg(arg(1)?)?, parse_reg(arg(2)?)?),

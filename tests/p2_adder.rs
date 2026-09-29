@@ -1,13 +1,13 @@
 //! P2 DoD: 「証明しないと動かない」esolang が成立する。
 //! adder 言語を 4 層貫き、コンパイラ正当性の証明がカーネルを通って初めて実行できる。
 
-use compiler_proof::driver;
-use compiler_proof::kernel::check::check;
-use compiler_proof::kernel::env::{Decl, Env};
-use compiler_proof::kernel::inductive::declare;
-use compiler_proof::kernel::nterm::NTerm;
-use compiler_proof::meta::{adder, base_env};
-use compiler_proof::proof::{goal, verify::verify};
+use affidavit::driver;
+use affidavit::kernel::check::check;
+use affidavit::kernel::env::{Decl, Env};
+use affidavit::kernel::inductive::declare;
+use affidavit::kernel::nterm::NTerm;
+use affidavit::meta::{adder, base_env};
+use affidavit::proof::{goal, verify::verify};
 
 fn try_def(env: &mut Env, name: &str, ty: NTerm, body: NTerm) -> Result<(), String> {
     let tyt = ty.lower();
@@ -74,7 +74,7 @@ fn missing_proof_is_rejected() {
     try_def(&mut env, "compile", cty, cb).unwrap();
 
     // ふざけた証明: λe. (refl Nat (eval e)) は run(compile e)=eval e を示せない。
-    use compiler_proof::kernel::nterm::*;
+    use affidavit::kernel::nterm::*;
     let bogus = nlam(
         "e",
         nconst("Expr"),

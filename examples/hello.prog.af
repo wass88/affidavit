@@ -1,0 +1,27 @@
+; ============================================================================
+;  hello.prog.af ── Hello, world!(lang/ram.lang.af の上で走らせる)
+;
+;    affidavit lang/ram.lang.af examples/hello.prog.af
+;
+;  文字コードを 1 つずつレジスタに置いて ROut で出す。出力テープの各語は
+;  runner が 1 バイトとして stdout へ書く。
+; ============================================================================
+
+(def hello AP
+  (acons (aset 1 72) (acons (aout 1)  ; 'H'
+  (acons (aset 1 101) (acons (aout 1)  ; 'e'
+  (acons (aset 1 108) (acons (aout 1)  ; 'l'
+  (acons (aset 1 108) (acons (aout 1)  ; 'l'
+  (acons (aset 1 111) (acons (aout 1)  ; 'o'
+  (acons (aset 1 44) (acons (aout 1)  ; ','
+  (acons (aset 1 32) (acons (aout 1)  ; ' '
+  (acons (aset 1 119) (acons (aout 1)  ; 'w'
+  (acons (aset 1 111) (acons (aout 1)  ; 'o'
+  (acons (aset 1 114) (acons (aout 1)  ; 'r'
+  (acons (aset 1 108) (acons (aout 1)  ; 'l'
+  (acons (aset 1 100) (acons (aout 1)  ; 'd'
+  (acons (aset 1 33) (acons (aout 1)  ; '!'
+  (acons (aset 1 10) (acons (aout 1)  ; '\n'
+  (acons ahalt anil))))))))))))))))))))))))))))))
+
+(def main AP hello)

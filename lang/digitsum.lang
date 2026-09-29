@@ -7,9 +7,9 @@
 ;
 ;  本ファイル1本で、その全工程を「\d\d の和」問題について完結させる:
 ;    ① 言語     Pat  …… 「入力先頭から数字を読む / 二つの値を足す」だけの最小言語
-;    ② 陽な仕様 peval/spec …… 構造的インタプリタ(= この言語の意味の定義)
-;    ③ コンパイラ compile …… Pat を平坦なスタックコード TProg へ落とす(本物の lowering)
-;    ④ 適合証明 compile_correct / run_correct …… ∀ 前方シミュレーション(funext 不要)
+;    ② 陽な仕様 spec/spec …… 構造的インタプリタ(= この言語の意味の定義)
+;    ③ コンパイラ compiler …… Pat を平坦なスタックコード TProg へ落とす(本物の lowering)
+;    ④ 適合証明 satisfaction / run_correct …… ∀ 前方シミュレーション(funext 不要)
 ;    ⑤ 問題への適合 digitSum_spec …… 「\d\d の和」= 二桁の数字値の和、を ∀ で証明
 ;    ⑥ 実行     exec_*  …… ③④⑤ が揃って初めて許される反射実行(出力を refl で確定)
 ;
@@ -64,7 +64,7 @@
   (pAdd (a Pat) (b Pat)))
 
 ; ② 陽な仕様 ―― Pat を State 上で直接解釈する構造的インタプリタ(= 意味の定義)。
-(def peval (-> Pat (-> State State))
+(def spec (-> Pat (-> State State))
   (lambda (p Pat)
     (Pat_rec (lambda (_ Pat) (-> State State))
       readDigit                                                       ; pDigit
@@ -91,10 +91,10 @@
         (lambda (s State) (ih (texec1 i s))))
       p)))
 
-; コンパイラ(継続渡しのワンパス・コード生成器)。compile p k = 「p を実行してから k」。
+; コンパイラ(継続渡しのワンパス・コード生成器)。compiler p k = 「p を実行してから k」。
 ;   pDigit  → tRead :: k
-;   pAdd a b→ compile a (compile b (tAdd :: k))
-(def compile (-> Pat (-> TProg TProg))
+;   pAdd a b→ compiler a (compiler b (tAdd :: k))
+(def compiler (-> Pat (-> TProg TProg))
   (lambda (p Pat)
     (Pat_rec (lambda (_ Pat) (-> TProg TProg))
       (lambda (k TProg) (tcons tRead k))                              ; pDigit
@@ -104,70 +104,55 @@
 
 ; ============================================================================
 ;  ④ 適合証明 ―― ∀ 前方シミュレーション。コンパイル後の実行は陽な仕様と常に一致。
-;     compile_correct : ∀ p k s. Eq State (texec (compile p k) s) (texec k (peval p s))
+;     satisfaction : ∀ p k s. Eq State (texec (compiler p k) s) (texec k (spec p s))
 ;  Pat 構造帰納。pDigit は定義簡約で両辺一致(refl)、pAdd は IH を trans 2段で接続。
 ;  funext は不要(State は単一構成子、作用 readDigit/addTop を仕様・実装で共有)。
 ; ============================================================================
-(def compile_correct
+(def satisfaction
   (forall (p Pat) (forall (k TProg) (forall (s State)
-    (Eq State (texec (compile p k) s) (texec k (peval p s))))))
+    (Eq State (texec (compiler p k) s) (texec k (spec p s))))))
   (lambda (p Pat)
     (Pat_rec
       (lambda (p Pat)
         (forall (k TProg) (forall (s State)
-          (Eq State (texec (compile p k) s) (texec k (peval p s))))))
-      ; pDigit: texec (tRead::k) s = texec k (readDigit s) = texec k (peval pDigit s)
+          (Eq State (texec (compiler p k) s) (texec k (spec p s))))))
+      ; pDigit: texec (tRead::k) s = texec k (readDigit s) = texec k (spec pDigit s)
       (lambda ((k TProg) (s State))
         (refl State (texec k (readDigit s))))
       ; pAdd a b
       (lambda ((a Pat) (b Pat)
                (iha (forall (k TProg) (forall (s State)
-                      (Eq State (texec (compile a k) s) (texec k (peval a s))))))
+                      (Eq State (texec (compiler a k) s) (texec k (spec a s))))))
                (ihb (forall (k TProg) (forall (s State)
-                      (Eq State (texec (compile b k) s) (texec k (peval b s)))))))
+                      (Eq State (texec (compiler b k) s) (texec k (spec b s)))))))
         (lambda ((k TProg) (s State))
           (trans State
-            (texec (compile a (compile b (tcons tAdd k))) s)
-            (texec (compile b (tcons tAdd k)) (peval a s))
-            (texec (tcons tAdd k) (peval b (peval a s)))
-            (iha (compile b (tcons tAdd k)) s)
-            (ihb (tcons tAdd k) (peval a s)))))
+            (texec (compiler a (compiler b (tcons tAdd k))) s)
+            (texec (compiler b (tcons tAdd k)) (spec a s))
+            (texec (tcons tAdd k) (spec b (spec a s)))
+            (iha (compiler b (tcons tAdd k)) s)
+            (ihb (tcons tAdd k) (spec a s)))))
       p)))
 
 ; ============================================================================
-;  トップレベル実行と仕様。run = コンパイルして空状態から走らせ、出力(天面)を読む。
-;     run  p inp = head (getStk (texec  (compile p tnil) (st nil inp)))   ← 実装
-;     spec p inp = head (getStk (peval  p               (st nil inp)))   ← 仕様
-;  run_correct : ∀ p inp. Eq Nat (run p inp) (spec p inp)   ← ④の系(head∘getStk を cong)
+;  トップレベル実行 run。予約語: spec(意味)/ compiler(コンパイラ)/ satisfaction(satisfy)。
+;    satisfaction = satisfy(spec, compiler)
+;            : ∀ p k s. Eq State (texec (compiler p k) s) (texec k (spec p s))
+;  run = コンパイルして空状態から走らせ、出力(天面)を読む(compiler を使う)。
 ; ============================================================================
 (def initState (-> List State) (lambda (inp List) (st nil inp)))
 
 (def run (-> Pat (-> List Nat))
-  (lambda ((p Pat) (inp List)) (head (getStk (texec (compile p tnil) (initState inp))))))
-(def spec (-> Pat (-> List Nat))
-  (lambda ((p Pat) (inp List)) (head (getStk (peval p (initState inp))))))
-
-(def correct
-  (forall (p Pat) (forall (inp List) (Eq Nat (run p inp) (spec p inp))))
-  (lambda ((p Pat) (inp List))
-    (cong State Nat
-      (lambda (s State) (head (getStk s)))
-      (texec (compile p tnil) (initState inp))
-      (peval p (initState inp))
-      (compile_correct p tnil (initState inp)))))
+  (lambda ((p Pat) (inp List)) (head (getStk (texec (compiler p tnil) (initState inp))))))
 
 ; ============================================================================
-;  ⑤ 問題「\d\d の和」を、この言語の一語で書き、問題定義への適合を ∀ で証明する。
-;     digitSum := pAdd pDigit pDigit
-;     digitSum_spec : ∀ c0 c1 rest.
-;        run digitSum (c0 :: c1 :: rest) = (c0 - 48) + (c1 - 48)
-;     = 「先頭2文字を数字として読み、その和を出力する」という問題の陽な定義に、
-;        コンパイル後の実行が常に一致する(run_correct の系。spec 側が定義簡約で和になる)。
+;  ⑤ 問題「\d\d の和」。digitSum = pAdd pDigit pDigit。
+;     digitSum_spec : ∀ c0 c1 rest. run digitSum (c0::c1::rest) = (c0-48)+(c1-48)
+;     satisfaction(satisfy)を head∘getStk で持ち上げる(spec 側が定義簡約で和になる)。
 ; ============================================================================
 (def digitSum Pat (pAdd pDigit pDigit))
 
 ; ⑥ プログラム本文 + エントリ main。処理系は (main <stdin>) を実行する。
-; stdin の先頭2バイト(数字文字)を読み、その和(Nat)を返す → 処理系が 10 進で出力。
 (def main (-> List Nat) (lambda (input List) (run digitSum input)))
 
 (def digitSum_spec
@@ -175,7 +160,11 @@
     (Eq Nat (run digitSum (cons c0 (cons c1 rest)))
             (plus (monus c0 48) (monus c1 48))))))
   (lambda ((c0 Nat) (c1 Nat) (rest List))
-    (correct digitSum (cons c0 (cons c1 rest)))))
+    (cong State Nat
+      (lambda (s State) (head (getStk s)))
+      (texec (compiler digitSum tnil) (initState (cons c0 (cons c1 rest))))
+      (spec digitSum (initState (cons c0 (cons c1 rest))))
+      (satisfaction digitSum tnil (initState (cons c0 (cons c1 rest)))))))
 
 ; ============================================================================
 ;  ⑥ 実行 ―― ①〜⑤ が揃って初めて許される反射実行。出力を refl で確定(= 検査済み)。

@@ -1,8 +1,8 @@
 //! P3 DoD: メタコンパイラが ⟦·⟧_user の出力を実機 Layer0 へ展開し、P0 VM 上で正しく動く。
 
-use compiler_proof::driver;
-use compiler_proof::kernel::env::Env;
-use compiler_proof::meta::{adder, base_env};
+use affidavit::driver;
+use affidavit::kernel::env::Env;
+use affidavit::meta::{adder, base_env};
 
 fn proven_env() -> Env {
     let mut env = base_env();

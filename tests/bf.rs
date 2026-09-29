@@ -5,12 +5,12 @@
 //! 実行し、出力を `refl` で確定する(= `bf_certN` が型検査を通る = カーネル検査済み)。
 //! ループ付き prog3 が通ることが「BF を実装できるほど表現力がある」ことの核心。
 
-use compiler_proof::driver::nat_to_u64;
-use compiler_proof::kernel::env::Env;
-use compiler_proof::kernel::nterm::{napp, nconst, NTerm};
-use compiler_proof::kernel::reduce::normalize;
-use compiler_proof::meta::loader;
-use compiler_proof::sexp;
+use affidavit::driver::nat_to_u64;
+use affidavit::kernel::env::Env;
+use affidavit::kernel::nterm::{napp, nconst, NTerm};
+use affidavit::kernel::reduce::normalize;
+use affidavit::meta::loader;
+use affidavit::sexp;
 
 /// risc 環境(arith/prelude を含む)に bf.lang を載せた環境。
 /// この `load_str` が成功する = `bf_certN`(反射実行 = 期待出力)が型検査を通った証拠。
@@ -153,8 +153,8 @@ fn num(n: u32) -> NTerm {
 }
 
 /// 正規化済み List(cons/nil)を Vec<u64> へ。
-fn list_to_vec(env: &Env, t: &compiler_proof::kernel::term::Term) -> Vec<u64> {
-    use compiler_proof::kernel::term::{spine, Term};
+fn list_to_vec(env: &Env, t: &affidavit::kernel::term::Term) -> Vec<u64> {
+    use affidavit::kernel::term::{spine, Term};
     let mut out = Vec::new();
     let mut cur = t.clone();
     loop {
@@ -165,7 +165,7 @@ fn list_to_vec(env: &Env, t: &compiler_proof::kernel::term::Term) -> Vec<u64> {
                 cur = args[1].clone();
             }
             Term::Const(c) if c == "nil" => break,
-            _ => panic!("not a List value: {}", compiler_proof::kernel::term::show(t)),
+            _ => panic!("not a List value: {}", affidavit::kernel::term::show(t)),
         }
     }
     out

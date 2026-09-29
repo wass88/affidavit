@@ -1,4 +1,4 @@
-# compiler-proof — 設計ドキュメント
+# Affidavit — 設計ドキュメント
 
 ## 0. ひとことで
 

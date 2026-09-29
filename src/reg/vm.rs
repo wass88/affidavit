@@ -89,6 +89,10 @@ impl Vm {
                     let v = self.rd(a).wrapping_sub(self.rd(b));
                     self.wr(d, v);
                 }
+                Instr::Monus(d, a, b) => {
+                    let v = self.rd(a).saturating_sub(self.rd(b)).max(0);
+                    self.wr(d, v);
+                }
                 Instr::Mul(d, a, b) => {
                     let v = self.rd(a).wrapping_mul(self.rd(b));
                     self.wr(d, v);

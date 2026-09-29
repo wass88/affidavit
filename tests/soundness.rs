@@ -7,9 +7,9 @@
 //! Sort0 をその要素の型へ retract でき、Girard/Hurkens 矛盾(False の証明)の
 //! 前提が成立する。Coq/Agda/Lean はいずれもこの宣言を拒否する。
 
-use compiler_proof::kernel::env::Env;
-use compiler_proof::meta::base_env;
-use compiler_proof::sexp;
+use affidavit::kernel::env::Env;
+use affidavit::meta::base_env;
+use affidavit::sexp;
 
 /// 大きな帰納型(Sort0 に型 Type0 を格納)は宣言時点で拒否される。
 #[test]

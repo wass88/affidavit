@@ -11,13 +11,13 @@
 (def rmem (-> RState (-> Nat Nat))
   (lambda (s RState)
     (RState_rec (lambda (_ RState) (-> Nat Nat))
-      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (hlt Bool)) mem)
+      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (inp List) (out List) (hlt Bool)) mem)
       s)))
 
 (def rregs (-> RState (-> Nat Nat))
   (lambda (s RState)
     (RState_rec (lambda (_ RState) (-> Nat Nat))
-      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (hlt Bool)) regs)
+      (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (inp List) (out List) (hlt Bool)) regs)
       s)))
 
 ; ★ push の simulation:
@@ -26,15 +26,15 @@
 ;   sp ≥ 1(= lt (pred sp) sp)が frame の前提に要る(push 自身は底に触れない)。
 (def sim_push
   (forall (regs (-> Nat Nat)) (forall (mem (-> Nat Nat)) (forall (pc Nat)
-    (forall (out List) (forall (hlt Bool) (forall (n Nat) (forall (stk List)
+    (forall (inp List) (forall (out List) (forall (hlt Bool) (forall (n Nat) (forall (stk List)
       (-> (Eq Bool (lt (pred (get regs O)) (get regs O)) true)
       (-> (Eq Bool (stkmem mem stk (get regs O)) true)
           (Eq Bool
-            (stkmem (rmem (srun (snip (push n)) (st regs mem pc out hlt)))
+            (stkmem (rmem (srun (snip (push n)) (st regs mem pc inp out hlt)))
                     (cons n stk)
-                    (get (rregs (srun (snip (push n)) (st regs mem pc out hlt))) O))
-            true))))))))))
-  (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (hlt Bool) (n Nat) (stk List))
+                    (get (rregs (srun (snip (push n)) (st regs mem pc inp out hlt))) O))
+            true)))))))))))
+  (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (inp List) (out List) (hlt Bool) (n Nat) (stk List))
     (lambda ((hpos (Eq Bool (lt (pred (get regs O)) (get regs O)) true))
              (precond (Eq Bool (stkmem mem stk (get regs O)) true)))
       ; 目標 sp' = plus (get regs O)(S O) を plus_1r で S (get regs O) へ書換えてから証明。
@@ -76,15 +76,15 @@
 ;   先頭セルは get_upd_same、残り rest は frame(P≥1 を lt_pred_self で)で処理。
 (def sim_addop
   (forall (regs (-> Nat Nat)) (forall (mem (-> Nat Nat)) (forall (pc Nat)
-    (forall (out List) (forall (hlt Bool) (forall (b Nat) (forall (a Nat) (forall (rest List)
+    (forall (inp List) (forall (out List) (forall (hlt Bool) (forall (b Nat) (forall (a Nat) (forall (rest List)
       (-> (Eq Bool (leb (S O) (pred (pred (get regs O)))) true)
       (-> (Eq Bool (stkmem mem (cons b (cons a rest)) (get regs O)) true)
           (Eq Bool
-            (stkmem (rmem (srun (snip addop) (st regs mem pc out hlt)))
+            (stkmem (rmem (srun (snip addop) (st regs mem pc inp out hlt)))
                     (cons (plus a b) rest)
-                    (get (rregs (srun (snip addop) (st regs mem pc out hlt))) O))
-            true)))))))))))
-  (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (hlt Bool) (b Nat) (a Nat) (rest List))
+                    (get (rregs (srun (snip addop) (st regs mem pc inp out hlt))) O))
+            true))))))))))))
+  (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (inp List) (out List) (hlt Bool) (b Nat) (a Nat) (rest List))
     (lambda ((hlo (Eq Bool (leb (S O) (pred (pred (get regs O)))) true))
              (precond (Eq Bool (stkmem mem (cons b (cons a rest)) (get regs O)) true)))
       (J Nat (S (pred (pred (get regs O))))
@@ -182,15 +182,15 @@
 
 (def sim_mulop
   (forall (regs (-> Nat Nat)) (forall (mem (-> Nat Nat)) (forall (pc Nat)
-    (forall (out List) (forall (hlt Bool) (forall (b Nat) (forall (a Nat) (forall (rest List)
+    (forall (inp List) (forall (out List) (forall (hlt Bool) (forall (b Nat) (forall (a Nat) (forall (rest List)
       (-> (Eq Bool (leb (S O) (pred (pred (get regs O)))) true)
       (-> (Eq Bool (stkmem mem (cons b (cons a rest)) (get regs O)) true)
           (Eq Bool
-            (stkmem (rmem (srun (snip mulop) (st regs mem pc out hlt)))
+            (stkmem (rmem (srun (snip mulop) (st regs mem pc inp out hlt)))
                     (cons (times a b) rest)
-                    (get (rregs (srun (snip mulop) (st regs mem pc out hlt))) O))
-            true)))))))))))
-  (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (out List) (hlt Bool) (b Nat) (a Nat) (rest List))
+                    (get (rregs (srun (snip mulop) (st regs mem pc inp out hlt))) O))
+            true))))))))))))
+  (lambda ((regs (-> Nat Nat)) (mem (-> Nat Nat)) (pc Nat) (inp List) (out List) (hlt Bool) (b Nat) (a Nat) (rest List))
     (lambda ((hlo (Eq Bool (leb (S O) (pred (pred (get regs O)))) true))
              (precond (Eq Bool (stkmem mem (cons b (cons a rest)) (get regs O)) true)))
       (J Nat (S (pred (pred (get regs O))))

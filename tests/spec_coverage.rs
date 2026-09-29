@@ -14,10 +14,10 @@
 //!   - インタプリタ言語(bf): 操作的意味論そのものである `run` が陽な仕様であり、
 //!     実装=仕様(恒等的に適合)。per-instance の反射証明で各実行を確定する。
 
-use compiler_proof::kernel::env::Env;
-use compiler_proof::kernel::term::show;
-use compiler_proof::meta::loader;
-use compiler_proof::sexp;
+use affidavit::kernel::env::Env;
+use affidavit::kernel::term::show;
+use affidavit::meta::loader;
+use affidavit::sexp;
 
 /// ある言語に与えられた「陽な仕様 + ∀ 適合定理」の被覆を表す登録項目。
 struct Coverage {
@@ -100,15 +100,22 @@ fn bf_env() -> Env {
 
 /// digitsum.lang を載せた標準環境(prelude のみで自己完結)。
 fn digitsum_env() -> Env {
-    let mut env = compiler_proof::meta::prelude::base_env();
+    let mut env = affidavit::meta::prelude::base_env();
     sexp::load_str(&mut env, include_str!("../lang/digitsum.lang")).expect("digitsum.lang");
     env
 }
 
 /// cm.lang(カウンタ機械)を載せた標準環境(prelude のみで自己完結)。
 fn cm_env() -> Env {
-    let mut env = compiler_proof::meta::prelude::base_env();
+    let mut env = affidavit::meta::prelude::base_env();
     sexp::load_str(&mut env, include_str!("../lang/cm.lang")).expect("cm.lang");
+    env
+}
+
+/// ram.lang.af(レジスタファイル RAM → 公理1 RISC)を載せた risc 環境。
+fn ram_env() -> Env {
+    let mut env = loader::load_risc().expect("risc env");
+    sexp::load_str(&mut env, include_str!("../lang/ram.lang.af")).expect("ram.lang");
     env
 }
 
@@ -170,9 +177,9 @@ fn every_compiler_language_has_explicit_spec_conformance() {
         &digitsum,
         &Coverage {
             lang: "digitsum",
-            specs: &["peval", "spec"],
-            impls: &["compile", "texec", "run"],
-            theorems: &["compile_correct", "correct"],
+            specs: &["spec"],
+            impls: &["compiler", "texec", "run"],
+            theorems: &["satisfaction"],
         },
     );
 
@@ -186,6 +193,24 @@ fn every_compiler_language_has_explicit_spec_conformance() {
             specs: &["cstep"],
             impls: &["crun"],
             theorems: &["crun_unfold"],
+        },
+    );
+
+    // ram: レジスタファイル RAM(I/O+算術+分岐)→ 公理1 RISC を 1:1 コンパイル。
+    // 陽な仕様 astep/arun に対し、∀ 前方シミュレーション satisfaction(run(agen p)=arun p)と
+    // 忠実性 complete(arun_unfold)。digitsum を解き、loop_cert でループ実行を実証(TC)。
+    let ram = ram_env();
+    audit(
+        &ram,
+        &Coverage {
+            lang: "ram",
+            // 陽な仕様の中核は spec(= arun)。satisfaction はこれを RISC 実行(compiler/run)へ、
+            // complete はこれを単一ステップ意味論 astep へ関係づける(どちらも非空虚)。
+            specs: &["spec"],
+            impls: &["compiler", "run", "astep"],
+            // satisfaction = コンパイラ適合(spec↔compiler)。complete(= ram が Minsky を走らせる)は
+            // 別カテゴリ(完全性)なので適合監査の対象外(契約・tests/ram.rs で別途検査)。
+            theorems: &["satisfaction"],
         },
     );
 }
@@ -211,8 +236,8 @@ fn interpreter_language_bf_has_operational_spec() {
 fn corpus_is_fully_covered() {
     // この配列が「コーパスに存在する全言語」。lang/ に言語を追加したらここへ足し、
     // 上の2テストのいずれかで陽な仕様(またはインタプリタの操作的仕様)を検査する。
-    let corpus = ["adder", "calc", "risc", "imp", "digitsum", "cm", "bf"];
-    let audited_as_compiler = ["adder", "calc", "risc", "imp", "digitsum", "cm"];
+    let corpus = ["adder", "calc", "risc", "imp", "digitsum", "cm", "ram", "bf"];
+    let audited_as_compiler = ["adder", "calc", "risc", "imp", "digitsum", "cm", "ram"];
     let audited_as_interpreter = ["bf"];
     for lang in corpus {
         let covered =

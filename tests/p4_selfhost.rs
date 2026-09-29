@@ -1,11 +1,11 @@
 //! P4 DoD: メタコンパイラ自体が Layer0 VM 上で動き、ユーザープログラムを機械語化する。
 //! その機械語がさらに走って正しい結果を出す = 「コンパイラがレジスタマシン上で動く」実証。
 
-use compiler_proof::kernel::env::Env;
-use compiler_proof::meta::{adder, base_env};
-use compiler_proof::metacc;
-use compiler_proof::reg::{Halt, Vm};
-use compiler_proof::driver;
+use affidavit::kernel::env::Env;
+use affidavit::meta::{adder, base_env};
+use affidavit::metacc;
+use affidavit::reg::{Halt, Vm};
+use affidavit::driver;
 
 fn proven_env() -> Env {
     let mut env = base_env();

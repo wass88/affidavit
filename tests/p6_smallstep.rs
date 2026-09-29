@@ -6,12 +6,12 @@
 //!   空スタックから `codelen` ステップ進めると最終設定 `conf inil (cons v nil)` に
 //!   到達することを確認する(forward simulation を計算で裏取り)。
 
-use compiler_proof::driver::{nat_to_u64, parse_prog};
-use compiler_proof::kernel::env::Env;
-use compiler_proof::kernel::nterm::*;
-use compiler_proof::kernel::reduce::normalize;
-use compiler_proof::kernel::term::{show, spine, Term};
-use compiler_proof::meta::loader;
+use affidavit::driver::{nat_to_u64, parse_prog};
+use affidavit::kernel::env::Env;
+use affidavit::kernel::nterm::*;
+use affidavit::kernel::reduce::normalize;
+use affidavit::kernel::term::{show, spine, Term};
+use affidavit::meta::loader;
 
 fn env() -> Env {
     loader::load_adder(true).expect("adder (incl. forward_sim) must verify")

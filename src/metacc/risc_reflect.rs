@@ -45,7 +45,8 @@ fn reflect_ri(env: &Env, t: &Term) -> Result<Instr, String> {
         Term::Const(c) if c == "RSet" && a.len() == 2 => Ok(Instr::Set(r(0)?, w(1)?)),
         Term::Const(c) if c == "RMov" && a.len() == 2 => Ok(Instr::Mov(r(0)?, r(1)?)),
         Term::Const(c) if c == "RAdd" && a.len() == 3 => Ok(Instr::Add(r(0)?, r(1)?, r(2)?)),
-        Term::Const(c) if c == "RSub" && a.len() == 3 => Ok(Instr::Sub(r(0)?, r(1)?, r(2)?)),
+        // カーネルの RSub は monus(自然数の切り捨て減算)なので VM の Monus へ写す。
+        Term::Const(c) if c == "RSub" && a.len() == 3 => Ok(Instr::Monus(r(0)?, r(1)?, r(2)?)),
         Term::Const(c) if c == "RMul" && a.len() == 3 => Ok(Instr::Mul(r(0)?, r(1)?, r(2)?)),
         Term::Const(c) if c == "RLd" && a.len() == 2 => Ok(Instr::Ld(r(0)?, r(1)?)),
         Term::Const(c) if c == "RSt" && a.len() == 2 => Ok(Instr::St(r(0)?, r(1)?)),
