@@ -26,14 +26,15 @@
 ;  ① 構文
 ; ============================================================================
 (inductive Op 0 (oadd) (osub) (omul) (odiv) (omod))
-(inductive Ex 0 (enum (n Nat)) (evar (v Nat)) (ebin (o Op) (x Ex) (y Ex)))
+(inductive Ex 0 (enum (n Nat)) (evar (v Nat)) (ebin (o Op) (x Ex) (y Ex)) (eload (x Ex)))
 (inductive St 0
   (sset (v Nat) (e Ex))
   (sjz (e Ex) (l Nat))
   (sjmp (l Nat))
   (sgetc (v Nat))
   (sputc (e Ex))
-  (shalt))
+  (shalt)
+  (sstore (a Ex) (e Ex)))
 (inductive Pg 0 (pnil) (pcons (s St) (rest Pg)))
 
 ; ============================================================================
@@ -49,6 +50,7 @@
       (lambda (n Nat) n)
       (lambda (v Nat) (get V v))
       (lambda ((o Op) (x Ex) (y Ex) (ix Nat) (iy Nat)) (opf o ix iy))
+      (lambda ((x Ex) (ix Nat)) (get V ix))
       e)))
 
 ; 文番号 pc の文(範囲外は shalt)
@@ -73,6 +75,7 @@
       (lambda (v Nat) (ss (upd V v (head inp)) (S pc) (rtl inp) out false))
       (lambda (e Ex) (ss V (S pc) inp (cons (eval e V) out) false))
       (ss V pc inp out true)
+      (lambda ((a Ex) (e Ex)) (ss (upd V (eval a V) (eval e V)) (S pc) inp out false))
       s)))
 
 (def nstep (-> Pg (-> SS SS))
@@ -124,6 +127,7 @@
       (lambda (v Nat) (lambda (k Nat) (rcons (RSet k v) (rcons (RLd k k) rnil))))
       (lambda ((o Op) (x Ex) (y Ex) (cx (-> Nat RProg)) (cy (-> Nat RProg)))
         (lambda (k Nat) (rapp (cx k) (rapp (cy (S k)) (rcons (mkop o k) rnil)))))
+      (lambda ((x Ex) (cx (-> Nat RProg))) (lambda (k Nat) (rapp (cx k) (rcons (RLd k k) rnil))))
       e)))
 
 (def elen (-> Ex Nat)
@@ -132,6 +136,7 @@
       (lambda (n Nat) (S O))
       (lambda (v Nat) (S (S O)))
       (lambda ((o Op) (x Ex) (y Ex) (lx Nat) (ly Nat)) (S (plus ly lx)))
+      (lambda ((x Ex) (lx Nat)) (S lx))
       e)))
 
 (def blen (-> St Nat)
@@ -143,6 +148,7 @@
       (lambda (v Nat) (S (S (S O))))
       (lambda (e Ex) (S (elen e)))
       (S O)
+      (lambda ((a Ex) (e Ex)) (S (plus (elen e) (elen a))))
       s)))
 
 ; 文 l の RISC 番地
@@ -159,6 +165,7 @@
       (lambda (v Nat) (rcons (RIn (S O)) (rcons (RSet O v) (rcons (RSt O (S O)) rnil))))
       (lambda (e Ex) (rapp (ecode e (S O)) (rcons (ROut (S O)) rnil)))
       (rcons RHlt rnil)
+      (lambda ((a Ex) (e Ex)) (rapp (ecode a (S O)) (rapp (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil))))
       s)))
 
 ; 全体 P の番地表を使って、文の列 q を順にブロックへ
@@ -204,6 +211,8 @@
         (lambda (k Nat)
           (linearP_app (ecode x k) (rapp (ecode y (S k)) (rcons (mkop o k) rnil)) (ihx k)
             (linearP_app (ecode y (S k)) (rcons (mkop o k) rnil) (ihy (S k)) (lin_op o k)))))
+      (lambda ((x Ex) (ihx (forall (k Nat) (Eq Bool (linearP (ecode x k)) true))))
+        (lambda (k Nat) (linearP_app (ecode x k) (rcons (RLd k k) rnil) (ihx k) (refl Bool true))))
       e)))
 
 (def len_ecode (forall (e Ex) (forall (k Nat) (Eq Nat (lenR (ecode e k)) (elen e))))
@@ -250,6 +259,13 @@
                   (S (plus (elen y) (elen x)))
                   (plus_n_S (elen x) (elen y))
                   (cong Nat Nat (lambda (z Nat) (S z)) (plus (elen x) (elen y)) (plus (elen y) (elen x)) (plus_comm (elen x) (elen y)))))))))
+      (lambda ((x Ex) (ihx (forall (k Nat) (Eq Nat (lenR (ecode x k)) (elen x)))))
+        (lambda (k Nat)
+          (trans Nat (lenR (rapp (ecode x k) (rcons (RLd k k) rnil))) (plus (lenR (ecode x k)) (S O)) (S (elen x))
+            (lenR_rapp (ecode x k) (rcons (RLd k k) rnil))
+            (trans Nat (plus (lenR (ecode x k)) (S O)) (plus (elen x) (S O)) (S (elen x))
+              (cong Nat Nat (lambda (z Nat) (plus z (S O))) (lenR (ecode x k)) (elen x) (ihx k))
+              (plus_1r (elen x))))))
       e)))
 
 ; 式コード実行後のレジスタ(コードをそのまま写した定義)
@@ -263,6 +279,8 @@
                (fy (-> Nat (-> (-> Nat Nat) (-> Nat Nat)))))
         (lambda ((k Nat) (R (-> Nat Nat)))
           (upd (fy (S k) (fx k R)) k (opf o (get (fy (S k) (fx k R)) k) (get (fy (S k) (fx k R)) (S k))))))
+      (lambda ((x Ex) (fx (-> Nat (-> (-> Nat Nat) (-> Nat Nat)))))
+        (lambda ((k Nat) (R (-> Nat Nat))) (upd (fx k R) k (get M (get (fx k R) k)))))
       e)))
 
 ; E1: 式コードの構造的実行 = レジスタが eregs に、pc が elen だけ進む(メモリ・入出力は不変)
@@ -315,6 +333,18 @@
                 (cong Nat RState (lambda (z Nat) (st (eregs M (ebin o x y) k R) M (S z) I Ot false))
                   (plus (elen y) (plus (elen x) a)) (plus (plus (elen y) (elen x)) a)
                   (eq_sym Nat (plus (plus (elen y) (elen x)) a) (plus (elen y) (plus (elen x) a)) (plus_assoc (elen y) (elen x) a))))))))
+      (lambda ((x Ex)
+               (ihx (forall (k Nat) (forall (R (-> Nat Nat)) (forall (a Nat)
+                      (Eq RState (srun (ecode x k) (st R M a I Ot false)) (st (eregs M x k R) M (plus (elen x) a) I Ot false)))))))
+        (lambda ((k Nat) (R (-> Nat Nat)) (a Nat))
+          (trans RState
+            (srun (rapp (ecode x k) (rcons (RLd k k) rnil)) (st R M a I Ot false))
+            (srun (rcons (RLd k k) rnil) (srun (ecode x k) (st R M a I Ot false)))
+            (st (eregs M (eload x) k R) M (plus (elen (eload x)) a) I Ot false)
+            (srun_app (ecode x k) (rcons (RLd k k) rnil) (st R M a I Ot false))
+            (cong RState RState (lambda (z RState) (srun (rcons (RLd k k) rnil) z))
+              (srun (ecode x k) (st R M a I Ot false)) (st (eregs M x k R) M (plus (elen x) a) I Ot false)
+              (ihx k R a)))))
       e)))
 
 ; E3: 式コードは自分より下のレジスタを壊さない
@@ -353,6 +383,13 @@
               (get R j)
               (ihy (S k) (eregs M x k R) j (lt_S j k h))
               (ihx k R j h)))))
+      (lambda ((x Ex)
+               (ihx (forall (k Nat) (forall (R (-> Nat Nat)) (forall (j Nat)
+                      (-> (Eq Bool (lt j k) true) (Eq Nat (get (eregs M x k R) j) (get R j))))))))
+        (lambda ((k Nat) (R (-> Nat Nat)) (j Nat) (h (Eq Bool (lt j k) true)))
+          (trans Nat (get (eregs M (eload x) k R) j) (get (eregs M x k R) j) (get R j)
+            (get_upd_other (eregs M x k R) k j (get M (get (eregs M x k R) k)) (lt_to_neq j k h))
+            (ihx k R j h))))
       e)))
 
 ; E2: 式コードは値をレジスタ k に置く
@@ -395,6 +432,12 @@
               (cong Nat Nat (lambda (z Nat) (opf o (eval x M) z))
                 (get (eregs M y (S k) (eregs M x k R)) (S k)) (eval y M)
                 (ihy (S k) (eregs M x k R)))))))
+      (lambda ((x Ex)
+               (ihx (forall (k Nat) (forall (R (-> Nat Nat)) (Eq Nat (get (eregs M x k R) k) (eval x M))))))
+        (lambda ((k Nat) (R (-> Nat Nat)))
+          (trans Nat (get (eregs M (eload x) k R) k) (get M (get (eregs M x k R) k)) (get M (eval x M))
+            (get_upd_same (eregs M x k R) k (get M (get (eregs M x k R) k)))
+            (cong Nat Nat (lambda (z Nat) (get M z)) (get (eregs M x k R) k) (eval x M) (ihx k R)))))
       e)))
 
 ; ============================================================================
@@ -439,6 +482,41 @@
             (cong Nat Nat (lambda (z Nat) (plus z (S O))) (lenR (ecode e (S O))) (elen e) (len_ecode e (S O)))
             (plus_1r (elen e)))))
       (refl Nat (S O))
+      ; sstore: lenR (ca ++ (ce ++ [RSt])) = la + (le + 1) = S (le + la)
+      (lambda ((a Ex) (e Ex))
+        (trans Nat
+          (lenR (rapp (ecode a (S O)) (rapp (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil))))
+          (plus (elen a) (plus (elen e) (S O)))
+          (S (plus (elen e) (elen a)))
+          (trans Nat
+            (lenR (rapp (ecode a (S O)) (rapp (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil))))
+            (plus (lenR (ecode a (S O))) (plus (lenR (ecode e (S (S O)))) (S O)))
+            (plus (elen a) (plus (elen e) (S O)))
+            (trans Nat
+              (lenR (rapp (ecode a (S O)) (rapp (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil))))
+              (plus (lenR (ecode a (S O))) (lenR (rapp (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil))))
+              (plus (lenR (ecode a (S O))) (plus (lenR (ecode e (S (S O)))) (S O)))
+              (lenR_rapp (ecode a (S O)) (rapp (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil)))
+              (cong Nat Nat (lambda (z Nat) (plus (lenR (ecode a (S O))) z))
+                (lenR (rapp (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil))) (plus (lenR (ecode e (S (S O)))) (S O))
+                (lenR_rapp (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil))))
+            (trans Nat
+              (plus (lenR (ecode a (S O))) (plus (lenR (ecode e (S (S O)))) (S O)))
+              (plus (elen a) (plus (lenR (ecode e (S (S O)))) (S O)))
+              (plus (elen a) (plus (elen e) (S O)))
+              (cong Nat Nat (lambda (z Nat) (plus z (plus (lenR (ecode e (S (S O)))) (S O)))) (lenR (ecode a (S O))) (elen a) (len_ecode a (S O)))
+              (cong Nat Nat (lambda (z Nat) (plus (elen a) (plus z (S O)))) (lenR (ecode e (S (S O)))) (elen e) (len_ecode e (S (S O))))))
+          (trans Nat
+            (plus (elen a) (plus (elen e) (S O)))
+            (plus (elen a) (S (elen e)))
+            (S (plus (elen e) (elen a)))
+            (cong Nat Nat (lambda (z Nat) (plus (elen a) z)) (plus (elen e) (S O)) (S (elen e)) (plus_1r (elen e)))
+            (trans Nat
+              (plus (elen a) (S (elen e)))
+              (S (plus (elen a) (elen e)))
+              (S (plus (elen e) (elen a)))
+              (plus_n_S (elen a) (elen e))
+              (cong Nat Nat (lambda (z Nat) (S z)) (plus (elen a) (elen e)) (plus (elen e) (elen a)) (plus_comm (elen a) (elen e)))))))
       s)))
 
 (def addr_cons (forall (s St) (forall (r Pg) (forall (l Nat) (Eq Nat (addr (pcons s r) (S l)) (plus (blen s) (addr r l))))))
@@ -853,6 +931,90 @@
                 (eq_sym Nat (addr p (S pc)) (plus (blen (sjz e l)) (addr p pc)) hA))
               (eqb (eval e V) O))))))))
 
+(def step_store
+  (forall (p Pg) (forall (pc Nat) (forall (V (-> Nat Nat)) (forall (inp List) (forall (out List) (forall (R (-> Nat Nat))
+  (forall (a Ex) (forall (e Ex)
+    (-> (forall (i Nat) (-> (Eq Bool (lt i (blen (sstore a e))) true) (Eq RI (fetch (compiler p) (plus i (addr p pc))) (fetch (bcode p (sstore a e)) i))))
+    (-> (Eq Nat (addr p (S pc)) (plus (blen (sstore a e)) (addr p pc)))
+      (Eq Proj (rproj (run (blen (sstore a e)) (compiler p) (st R V (addr p pc) inp out false)))
+               (sproj p (sexec1 V pc inp out (sstore a e))))))))))))))
+  (lambda ((p Pg) (pc Nat) (V (-> Nat Nat)) (inp List) (out List) (R (-> Nat Nat)) (a Ex) (e Ex)
+           (hloc (forall (i Nat) (-> (Eq Bool (lt i (blen (sstore a e))) true) (Eq RI (fetch (compiler p) (plus i (addr p pc))) (fetch (bcode p (sstore a e)) i)))))
+           (hA (Eq Nat (addr p (S pc)) (plus (blen (sstore a e)) (addr p pc)))))
+    (trans Proj
+      (rproj (run (blen (sstore a e)) (compiler p) (st R V (addr p pc) inp out false)))
+      (rproj (srun (rapp (ecode a (S O)) (rapp (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil))) (st R V (addr p pc) inp out false)))
+      (sproj p (sexec1 V pc inp out (sstore a e)))
+      (cong RState Proj (lambda (z RState) (rproj z))
+        (run (blen (sstore a e)) (compiler p) (st R V (addr p pc) inp out false))
+        (srun (rapp (ecode a (S O)) (rapp (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil))) (st R V (addr p pc) inp out false))
+        (linblock p pc V inp out R (sstore a e) hloc
+          (linearP_app (ecode a (S O)) (rapp (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil)) (lin_ecode a (S O))
+            (linearP_app (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil) (lin_ecode e (S (S O))) (refl Bool true)))))
+      (trans Proj
+        (rproj (srun (rapp (ecode a (S O)) (rapp (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil))) (st R V (addr p pc) inp out false)))
+        (rproj (srun (rcons (RSt (S O) (S (S O))) rnil)
+                 (st (eregs V e (S (S O)) (eregs V a (S O) R)) V (plus (elen e) (plus (elen a) (addr p pc))) inp out false)))
+        (sproj p (sexec1 V pc inp out (sstore a e)))
+        (cong RState Proj (lambda (z RState) (rproj z))
+          (srun (rapp (ecode a (S O)) (rapp (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil))) (st R V (addr p pc) inp out false))
+          (srun (rcons (RSt (S O) (S (S O))) rnil)
+            (st (eregs V e (S (S O)) (eregs V a (S O) R)) V (plus (elen e) (plus (elen a) (addr p pc))) inp out false))
+          (trans RState
+            (srun (rapp (ecode a (S O)) (rapp (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil))) (st R V (addr p pc) inp out false))
+            (srun (rapp (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil)) (st (eregs V a (S O) R) V (plus (elen a) (addr p pc)) inp out false))
+            (srun (rcons (RSt (S O) (S (S O))) rnil)
+              (st (eregs V e (S (S O)) (eregs V a (S O) R)) V (plus (elen e) (plus (elen a) (addr p pc))) inp out false))
+            (trans RState
+              (srun (rapp (ecode a (S O)) (rapp (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil))) (st R V (addr p pc) inp out false))
+              (srun (rapp (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil)) (srun (ecode a (S O)) (st R V (addr p pc) inp out false)))
+              (srun (rapp (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil)) (st (eregs V a (S O) R) V (plus (elen a) (addr p pc)) inp out false))
+              (srun_app (ecode a (S O)) (rapp (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil)) (st R V (addr p pc) inp out false))
+              (cong RState RState (lambda (z RState) (srun (rapp (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil)) z))
+                (srun (ecode a (S O)) (st R V (addr p pc) inp out false))
+                (st (eregs V a (S O) R) V (plus (elen a) (addr p pc)) inp out false)
+                (ecode_run V inp out a (S O) R (addr p pc))))
+            (trans RState
+              (srun (rapp (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil)) (st (eregs V a (S O) R) V (plus (elen a) (addr p pc)) inp out false))
+              (srun (rcons (RSt (S O) (S (S O))) rnil) (srun (ecode e (S (S O))) (st (eregs V a (S O) R) V (plus (elen a) (addr p pc)) inp out false)))
+              (srun (rcons (RSt (S O) (S (S O))) rnil)
+                (st (eregs V e (S (S O)) (eregs V a (S O) R)) V (plus (elen e) (plus (elen a) (addr p pc))) inp out false))
+              (srun_app (ecode e (S (S O))) (rcons (RSt (S O) (S (S O))) rnil) (st (eregs V a (S O) R) V (plus (elen a) (addr p pc)) inp out false))
+              (cong RState RState (lambda (z RState) (srun (rcons (RSt (S O) (S (S O))) rnil) z))
+                (srun (ecode e (S (S O))) (st (eregs V a (S O) R) V (plus (elen a) (addr p pc)) inp out false))
+                (st (eregs V e (S (S O)) (eregs V a (S O) R)) V (plus (elen e) (plus (elen a) (addr p pc))) inp out false)
+                (ecode_run V inp out e (S (S O)) (eregs V a (S O) R) (plus (elen a) (addr p pc)))))))
+        (pjcong
+          (upd V (get (eregs V e (S (S O)) (eregs V a (S O) R)) (S O)) (get (eregs V e (S (S O)) (eregs V a (S O) R)) (S (S O))))
+          (upd V (eval a V) (eval e V))
+          (S (plus (elen e) (plus (elen a) (addr p pc)))) (addr p (S pc))
+          inp inp out out false
+          (trans (-> Nat Nat)
+            (upd V (get (eregs V e (S (S O)) (eregs V a (S O) R)) (S O)) (get (eregs V e (S (S O)) (eregs V a (S O) R)) (S (S O))))
+            (upd V (eval a V) (get (eregs V e (S (S O)) (eregs V a (S O) R)) (S (S O))))
+            (upd V (eval a V) (eval e V))
+            (cong Nat (-> Nat Nat) (lambda (z Nat) (upd V z (get (eregs V e (S (S O)) (eregs V a (S O) R)) (S (S O)))))
+              (get (eregs V e (S (S O)) (eregs V a (S O) R)) (S O)) (eval a V)
+              (trans Nat
+                (get (eregs V e (S (S O)) (eregs V a (S O) R)) (S O))
+                (get (eregs V a (S O) R) (S O))
+                (eval a V)
+                (eregs_pres V e (S (S O)) (eregs V a (S O) R) (S O) (refl Bool true))
+                (eregs_val V a (S O) R)))
+            (cong Nat (-> Nat Nat) (lambda (z Nat) (upd V (eval a V) z))
+              (get (eregs V e (S (S O)) (eregs V a (S O) R)) (S (S O))) (eval e V)
+              (eregs_val V e (S (S O)) (eregs V a (S O) R))))
+          (trans Nat
+            (S (plus (elen e) (plus (elen a) (addr p pc))))
+            (S (plus (plus (elen e) (elen a)) (addr p pc)))
+            (addr p (S pc))
+            (cong Nat Nat (lambda (z Nat) (S z))
+              (plus (elen e) (plus (elen a) (addr p pc))) (plus (plus (elen e) (elen a)) (addr p pc))
+              (eq_sym Nat (plus (plus (elen e) (elen a)) (addr p pc)) (plus (elen e) (plus (elen a) (addr p pc)))
+                (plus_assoc (elen e) (elen a) (addr p pc))))
+            (eq_sym Nat (addr p (S pc)) (plus (blen (sstore a e)) (addr p pc)) hA))
+          (refl List inp) (refl List out))))))
+
 ; 文の種類で場合分け
 (def stepC
   (forall (p Pg) (forall (pc Nat) (forall (V (-> Nat Nat)) (forall (inp List) (forall (out List) (forall (R (-> Nat Nat)) (forall (s St)
@@ -873,6 +1035,7 @@
       (lambda (v Nat) (step_getc p pc V inp out R v))
       (lambda (e Ex) (step_putc p pc V inp out R e))
       (step_halt p pc V inp out R)
+      (lambda ((a Ex) (e Ex)) (step_store p pc V inp out R a e))
       s)))
 
 ; 文番号 pc の文について(配置は loc、次の番地は addr の定義そのもの)
@@ -990,6 +1153,7 @@
       (lambda (v Nat) (refl Bool true))
       (lambda (e Ex) (refl Bool true))
       (refl Bool true)
+      (lambda ((a Ex) (e Ex)) (refl Bool true))
       s)))
 
 (def scost_pos (forall (p Pg) (forall (x SS) (Eq Bool (leb (S O) (scost p x)) true)))
