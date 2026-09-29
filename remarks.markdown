@@ -1,57 +1,66 @@
 # Affidavit
 
-**Affidavit** is a language in which nothing runs on trust: a language must prove its compiler before any program in it may run, and a program must prove that it solves its task.
+**Affidavit** is a language in which nothing runs on trust. A program must prove that it solves its task, for every input. The language it is written in must first prove that its compiler tells the truth.
 
-## Where this starts: test cases can be gamed
+## 1. A golf judge only sees test cases
 
-A code golf judge runs your program on a handful of test cases. A program that passes them has only been shown to pass them. Everyone who has golfed knows the tricks: hard-code the expected outputs, handle only the input lengths the judge happens to use, stop after the last byte the tests look at. The judge cannot tell a solution from a lookup table that happens to match.
+At a code golf contest, the judge runs every entry on a few test cases, and the shortest entry that passes wins. So the winning move is to do exactly what the test cases require and nothing more. Hard-code the expected outputs. Handle only the input lengths the judge happens to use. Stop after the last byte the tests look at. None of this is cheating: it is the rules. The judge can only ask one question, *did these cases pass?*, and the shortest answer to that question is rarely the program anyone meant.
 
-What we actually want to say is a property: *for every input*, this program prints the right thing. Affidavit is built around that sentence. The price is that a property has to be proved, and a proof about a program is only as good as the proof about the language it is written in. So Affidavit asks for two sworn statements, one for the language and one for the program, and a small kernel checks both every time.
+## 2. What we mean is a property
 
-## Two oaths
+The task never really was "these five cases". "Sort the input" means: *for every input*, the output is in ascending order, and it contains the same values as the input, as many times each. Test cases only sample that sentence. If the judge could check the sentence itself, the hacks would disappear: a program that sorts only the first eight bytes cannot prove anything about every input.
 
-**The language's oath.** Affidavit has no fixed language to write programs in. You bring your own: its syntax and meaning, a compiler to a fixed RISC machine, a proof that the compiler is faithful to that meaning (`satisfaction`), and a proof that the language is Turing complete (`complete`). If any proof fails, `main` never runs.
-
-**The program's oath.** A task file states the problem itself, as a proposition `task inp o` about an input and an observation (the output tape and whether the program has halted). There are no test cases. Echo is
+So in Affidavit a task is written as that sentence, as a proposition, and a solution is a program together with a proof of it.
 
 ```lisp
+; tasks/sort.task.af
 (def task (-> List (-> Obs Type0))
   (lambda ((inp List) (o Obs))
-    (-> (Eq Bool (nonzero inp) true) (Eq Obs o (obs (rev inp) true)))))
+    (-> (Eq Bool (bytes inp) true)                               ; for every input of bytes 1..255,
+      (both (Eq Bool (oHalted o) true)                          ; the program halts,
+        (both (Eq Bool (sorted (rev (oOut o))) true)            ; its output is ascending,
+              (forall (x Nat) (Eq Nat (count x (rev (oOut o))) (count x inp))))))))  ; each value as often as in the input
 ```
 
-and FizzBuzz is `o = obs (rev fizzbuzz) true`, where `fizzbuzz` is the text written out from its definition (`tasks/fizzbuzz.task.af`). With input, FizzBuzz up to `n` is `o = obs (rev (lines (head inp))) true` (`tasks/fizzbuzz_n.task.af`); its Codicil solution is proved for every `n` by induction over the loop, not for the handful of `n` a judge would try.
+The task names no answer and no algorithm. Any language, any algorithm may answer it.
 
-A task need not name the answer at all. Sorting (`tasks/sort.task.af`) is stated as what sorting *is*: for every input of bytes 1..255, the program halts, its output is in ascending order, and every value occurs in the output exactly as often as in the input.
+## 3. A property of a program is a property of its language
 
-```lisp
-(def task (-> List (-> Obs Type0))
-  (lambda ((inp List) (o Obs))
-    (-> (Eq Bool (bytes inp) true)
-      (both (Eq Bool (oHalted o) true)
-        (both (Eq Bool (sorted (rev (oOut o))) true)
-              (forall (x Nat) (Eq Nat (count x (rev (oOut o))) (count x inp))))))))
-```
+A proof that "this program sorts" is a proof about what the program *means*, and that is decided by its language. Then the program does not run as it is written: a compiler turns it into machine code, and the machine runs that. If the compiler is wrong, the proof is about a program that never runs. Golf languages are usually defined by their implementation, bugs included, so there is nothing to prove anything against.
 
-Any algorithm may answer it. The bundled answer is a counting sort in Codicil, with two nested `while` loops over an array of counts, and a 1,000-line proof that it meets all three clauses for every input. A solution is a program, a fuel for each input, and a proof that for every input the program's observation after that fuel satisfies `task`. The task file is loaded before any language exists, so the same task can be solved in any language. Combined with the language's oath, the kernel derives the same proposition about the real machine running the compiled program.
+So the judge must also ask the language to swear. It must state what its programs mean, compile them to a machine the judge fixes, and prove that the compiled code does what the meaning says.
+
+## 4. Two oaths, checked every time
+
+That is Affidavit. Every run takes two sworn statements, and a small proof kernel checks both, every time.
+
+**The language's oath.** There is no fixed language to write programs in; you bring your own. Its specification (syntax and meaning) is loaded before the machine even exists, so the meaning cannot peek at it. Then come a compiler to a fixed 14-instruction RISC machine, a proof that the compiled code has exactly the meaning's output and halting behaviour (`satisfaction`), and a proof that the language can simulate every Minsky machine, so it is Turing complete (`complete`).
+
+**The program's oath.** A task file holds the proposition, and is loaded before any language. A solution holds a program and a proof that the proposition holds for every input. The kernel then combines the two oaths into the statement the golfer was really asked for: the compiled program, running on the machine, satisfies the task.
+
+The judge now rejects both kinds of lie.
 
 ```sh
-affidavit task tasks/echo.task.af lang/notary  tasks/echo.notary.af       # SOLVED
-affidavit task tasks/echo.task.af lang/codicil tasks/echo.codicil.af      # SOLVED, another language
+affidavit task tasks/sort.task.af lang/codicil tasks/sort.codicil.af      # SOLVED, for every input
 affidavit task tasks/echo.task.af lang/notary  tasks/echo_hack.notary.af  # REJECTED
+printf 27 | affidavit lang/notary/spec.af examples/perjury.impl.af lang/notary/proof.af examples/digitsum.prog.af  # REJECTED
 ```
 
-`tasks/echo_hack.notary.af` is the golfer's hack. Its program copies only the first eight bytes, so it passes every short test you would think of: `hello`, `abc`, the empty input. It comes with the honest solution's proof, copied word for word. The kernel checks the loop invariant, finds that it does not hold for this program, and refuses.
+`echo_hack` is the golfer's program: it copies only the first eight bytes, which passes `hello`, `abc` and the empty input. It carries the honest solution's proof word for word. The kernel finds that the loop invariant is false for this program and refuses it. `perjury` is the lying language: Notary's compiler with one word changed (subtraction compiled to addition), carrying Notary's own proof. The kernel finds the false lemma and runs nothing.
 
-## Why this is an esoteric language
+## 5. What this turns into
 
-- **The language you program in does not exist until you prove it.** A run takes a language, a directory holding its specification, implementation and proof, and a program. The language is the hard part.
-- **The paperwork is the program.** Printing the sum of two digits takes 8 statements of Notary. The right to run those 8 statements takes a 98-line specification, a 117-line compiler and 1,569 lines of proof. The unreadable part of Affidavit is not your program; it is the affidavit you file before you are allowed to write one.
-- **Languages can swear on each other's oaths.** The second bundled language, Codicil, has blocks, `when` and `while`, but no compiler to the machine. It translates itself into Notary, imports Notary whole, and builds its own `satisfaction` by citing Notary's. A codicil is an amendment to a will that is already in force.
-- **Lying is caught every time.** Change one word of Notary's compiler (subtraction becomes addition), keep every proof, and the kernel refuses to run anything. There is no `--force`, no warning, no fallback.
-- **You cannot pick your own judge.** The machine, the propositions, the Turing-completeness benchmark and the task are fixed before your files are read. You may not declare an axiom, redefine anything, or let your meaning mention the machine.
+Take the judge's demands seriously and you get an esoteric language.
+
+- **The language you program in does not exist until you prove it.** The hard part of every run is the language, not the program.
+- **The paperwork is the program.** Printing the sum of two digits takes 8 statements of Notary. The right to run them takes a 98-line specification, a 117-line compiler and 1,569 lines of proof. What is unreadable in Affidavit is not your program; it is the affidavit you file before you may write one.
+- **Languages swear on each other's oaths.** The second bundled language, Codicil, has blocks, `when` and `while`, but no compiler to the machine. It translates itself into Notary, imports Notary whole, and builds its oath by citing Notary's. (A codicil is an amendment to a will already in force.)
+- **Solutions are proofs.** The bundled Codicil counting sort is about 20 lines of program and 1,000 lines of proof that it meets all three clauses for every input. FizzBuzz up to an input `n` is proved for every `n` by induction over its loop.
+- **You cannot pick your own judge.** The machine, the propositions, the Turing-completeness benchmark and the task are fixed before your files are read. No axioms, no redefinitions.
 - **It is still a real programming language.** FizzBuzz, a prime sieve, string reversal and a Brainfuck interpreter run. Brainfuck's Hello World runs on an interpreter written in a language whose compiler has been proven correct.
-- **Waiting is part of the experience.** Every run re-checks every proof. Compiling and running Codicil's FizzBuzz takes under a second; reading its affidavit again (Notary's proofs, then Codicil's on top) takes about ten.
+- **Waiting is part of the experience.** Every run re-checks every proof. Running Codicil's FizzBuzz takes under a second; reading its affidavit again takes about ten.
+
+The other tasks bundled are echo and sum (in Notary, and echo again in Codicil), FizzBuzz with and without input, and the sort above.
 
 ## Quick start
 
