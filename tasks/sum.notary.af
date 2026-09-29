@@ -80,24 +80,7 @@
           x))
       r)))
 
-; eqL l l = true
-(def eqL_refl (forall (l List) (Eq Bool (eqL l l) true))
-  (lambda (l List)
-    (List_rec (lambda (l List) (Eq Bool (eqL l l) true))
-      (refl Bool true)
-      (lambda ((x Nat) (r List) (ih (Eq Bool (eqL r r) true)))
-        (trans Bool (and (eqb x x) (eqL r r)) (eqL r r) true
-          (cong Bool Bool (lambda (b Bool) (and b (eqL r r))) (eqb x x) true (eqb_refl x))
-          ih))
-      l)))
-
-; 宣誓: 不変条件を初期状態(和 0)に当て、観測を書き換える
-(def solution (Solves Pg spec main pre post fuel)
-  (lambda ((inp List) (hp (Eq Bool (pre inp) true)))
-    (J Obs (one_word (total inp))
-      (lambda ((o Obs) (_ (Eq Obs (one_word (total inp)) o))) (Eq Bool (accepts post inp o) true))
-      ; 停止していて、出力 [total inp] は [total inp] に等しい
-      (eqL_refl (cons (total inp) nil))
-      (spec (fuel inp) main inp)
-      (eq_sym Obs (spec (fuel inp) main inp) (one_word (total inp))
-        (sum_loop inp hp (lambda (_ Nat) O))))))
+; 課題の命題: nonzero inp = true → 観測 = obs [total inp] true。ループの補題そのもの(V 1 = 0 から)
+(def solution (Solves Pg spec main task fuel)
+  (lambda ((inp List) (hp (Eq Bool (nonzero inp) true)))
+    (sum_loop inp hp (lambda (_ Nat) O))))

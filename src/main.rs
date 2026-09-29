@@ -54,9 +54,10 @@ fn help() {
     println!("      check the files and report each reserved word.");
     println!();
     println!("  affidavit task <task.task.af> <language> <solution.af>");
-    println!("      the task file states a property (pre, post) and is loaded before any");
-    println!("      language exists. The solution holds main and a proof `solution` that for");
-    println!("      EVERY input satisfying pre, main halts with output satisfying post.");
+    println!("      the task file states the problem itself as a proposition");
+    println!("      `task : List -> Obs -> Type0` and is loaded before any language exists.");
+    println!("      The solution holds main, a fuel, and a proof `solution` that for EVERY");
+    println!("      input, the observation of main after that fuel satisfies task.");
     println!("      No test cases. With the language's own oath, this carries to the machine.");
     println!("      e.g. affidavit task tasks/echo.task.af lang/notary tasks/echo.notary.af");
 }
@@ -122,9 +123,8 @@ fn report(items: &[Item]) {
         "embed" => "the fixed Minsky machine CP -> your language",
         "satisfaction" => "proof of Sat Src compiler spec _",
         "complete" => "proof of Complete Src embed spec _",
-        "pre" => "the task's precondition on the input (List -> Bool), from the task file",
-        "post" => "the task's relation of input and output (List -> List -> Bool), from the task file",
-        _ => "proof of Solves Src spec main pre post _",
+        "task" => "the problem itself, a proposition (List -> Obs -> Type0), from the task file",
+        _ => "proof of Solves Src spec main task _: for every input, task holds",
     };
     for it in items {
         println!("  {} {:<12} {}", if it.ok { "✓" } else { "✗" }, it.name, note(it.name));
@@ -253,9 +253,8 @@ fn task(args: &[String]) -> ExitCode {
     }
     match machine_theorem(&l.env) {
         Ok(_) => {
-            println!("  ✓ machine_solves checked: for EVERY input satisfying pre, (compiler main) on the");
-            println!("    RISC machine halts within steps (fuel input) main input steps, and its output");
-            println!("    satisfies post.");
+            println!("  ✓ machine_solves checked: for EVERY input, the observation of (compiler main)");
+            println!("    on the RISC machine after steps (fuel input) main input steps satisfies task.");
             println!("  -> SOLVED ({})", args[0]);
             ExitCode::SUCCESS
         }

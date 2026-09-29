@@ -104,13 +104,16 @@
 <header class="hero">
   <div class="kicker">An esoteric programming language</div>
   <h1>Affidavit</h1>
-  <p class="lede">Execution is not a right. Before a single program may run, its language must swear, in machine-checked proofs, that its compiler tells the truth.</p>
+  <p class="lede">Nothing runs on trust. A language must prove its compiler before any program in it may run, and a program must prove that it solves its task, for every input.</p>
   <div class="seal"><div>SWORN<b>✓</b>CHECKED</div></div>
 </header>
 
-<h2><span class="n">§1</span>There is no language here</h2>
-<p>Every language asks you to trust it. You write a program, a compiler turns it into machine code, and you hope the two mean the same thing. Affidavit does not accept that hope.</p>
-<p>Affidavit ships without a language to write programs in. You bring your own, and you file an affidavit about it. The runner accepts a program only when the loaded files contain all six of these:</p>
+<h2><span class="n">§1</span>Test cases can be gamed</h2>
+<p>A code golf judge runs your program on a handful of test cases. A program that passes has only been shown to pass them. Everyone who has golfed knows the tricks: hard-code the expected outputs, handle only the input lengths the judge uses, stop after the last byte the tests look at. The judge cannot tell a solution from a lookup table that happens to match.</p>
+<p>What we actually want to say is a property: <em>for every input</em>, this program prints the right thing. Affidavit is built around that sentence. A property has to be proved, and a proof about a program is only as good as the proof about the language it is written in. So Affidavit asks for two sworn statements, and a small proof kernel checks both on every run.</p>
+
+<h2><span class="n">§2</span>Two oaths</h2>
+<p><b>The language's oath.</b> Affidavit ships without a language to write programs in. You bring your own, and the runner accepts it only when your files contain all six of these:</p>
 <ol class="oath">
   <li>the <b>syntax</b> of your language, as an inductive type (<code>Src</code>);</li>
   <li>its <b>meaning</b>, an interpreter written before the machine even exists (<code>spec</code>);</li>
@@ -119,89 +122,94 @@
   <li>a <b>translation</b> of an arbitrary Minsky machine into your language (<code>embed</code>);</li>
   <li>a <b>proof</b> that the translation reproduces every Minsky machine, so your language is Turing complete (<code>complete</code>).</li>
 </ol>
-<p>A small proof kernel checks every definition and every proof on every run. You may not declare axioms, you may not redefine what must be proven, and you may not choose your own target machine. If one statement is false, <code>main</code> never runs.</p>
+<p><b>The program's oath.</b> A task file states the problem itself, as a proposition <code>task inp o</code> about an input and an observation. There are no test cases. Echo, for instance:</p>
+<pre><code>(def task (-> List (-> Obs Type0))
+  (lambda ((inp List) (o Obs))
+    (-> (Eq Bool (nonzero inp) true) (Eq Obs o (obs (rev inp) true)))))</code></pre>
+<p>A solution is a program, a fuel for each input, and a proof that for every input, the program's observation after that fuel satisfies <code>task</code>. The task is loaded before any language exists, so it can be solved in any language. The kernel then carries the same proposition over to the real machine running the compiled program.</p>
 
-<h2><span class="n">§2</span>Why it is an esoteric language</h2>
-<p>Most esolangs make programs hard to write. Affidavit makes the <em>right to write programs</em> hard to earn.</p>
-<ol class="oath">
-  <li><b>The language you program in does not exist until you prove it.</b> Every run takes three files: your language's specification, its implementation, and the program. The first two are the hard part.</li>
-  <li><b>The paperwork is the program.</b> Printing the sum of two digits takes 8 statements. The right to run those 8 statements takes a 98-line specification and 1,681 lines of implementation and proof. What is unreadable here is not your program. It is the affidavit you file before you may write one.</li>
-  <li><b>Lying is caught every time.</b> Change one word of the compiler, keep every proof, and nothing runs. There is no <code>--force</code>.</li>
-  <li><b>You cannot pick your own judge.</b> The machine, the propositions and the benchmark for Turing completeness are fixed. No axioms, no redefinitions.</li>
-  <li><b>It is still a real language.</b> FizzBuzz, a prime sieve, arrays, and a Brainfuck interpreter all run.</li>
-  <li><b>Waiting is part of the experience.</b> Every run re-checks every proof. Those few seconds are the notary reading your affidavit again.</li>
-</ol>
-
-<h2><span class="n">§3</span>Two verdicts</h2>
+<h2><span class="n">§3</span>Verdicts</h2>
 <div class="verdicts">
   <div class="verdict accept">
-    <h3>Accepted</h3>
-    <p>The bundled language, Notary, files its affidavit. The kernel checks 47 theorems, and FizzBuzz runs.</p>
+    <h3>Solved</h3>
+    <p>“Copy the input to the output.” A four-line loop in Notary, and a proof by induction over the input. The same task file is solved again in Codicil.</p>
   </div>
   <div class="verdict reject">
     <h3>Rejected</h3>
-    <p>A copy of Notary whose compiler differs by one word, turning subtraction into addition, files the same affidavit. The kernel finds the lie.</p>
+    <p>A loop-free program that copies only the first eight bytes. It passes <code>hello</code>, <code>abc</code> and the empty input. It carries the honest proof, word for word. The kernel finds the invariant false.</p>
   </div>
 </div>
-<pre><code><span class="p">$</span> affidavit verify lang/notary.spec.af lang/notary.impl.af examples/hello.prog.af
+<pre><code><span class="p">$</span> affidavit task tasks/echo.task.af lang/notary tasks/echo.notary.af   <span class="c">(abridged)</span>
 <span class="ok">✓</span> loaded: the kernel type-checked every definition (every proof in these files is valid)
-reserved words:
-  <span class="ok">✓</span> main         the program, written in your language
-  <span class="ok">✓</span> spec         the meaning of your language (Nat -> Src -> List -> Obs, machine-free)
-  <span class="ok">✓</span> compiler     your syntax -> RProg (the fixed RISC machine)
-  <span class="ok">✓</span> embed        the fixed Minsky machine CP -> your language
-  <span class="ok">✓</span> satisfaction proof of Sat Src compiler spec _
-  <span class="ok">✓</span> complete     proof of Complete Src embed spec _
-  -> may run
+the language's oath:
+  <span class="ok">✓</span> main  <span class="ok">✓</span> spec  <span class="ok">✓</span> compiler  <span class="ok">✓</span> embed  <span class="ok">✓</span> satisfaction  <span class="ok">✓</span> complete
+the program's oath:
+  <span class="ok">✓</span> task  <span class="ok">✓</span> solution
+  <span class="ok">✓</span> machine_solves checked: for EVERY input, the observation of (compiler main)
+    on the RISC machine after steps (fuel input) main input steps satisfies task.
+  -> SOLVED
 
-<span class="p">$</span> printf 27 | affidavit lang/notary.spec.af examples/perjury.impl.af examples/digitsum.prog.af
-<span class="no">REJECTED: a sworn statement failed the kernel check. main was not run.</span>
-examples/perjury.impl.af: def `exec_op`: type mismatch …</code></pre>
-<p>Every other demo shows what Affidavit lets you do. The perjury shows what it will never let you do, and that refusal is the heart of the language.</p>
+<span class="p">$</span> affidavit task tasks/echo.task.af lang/notary tasks/echo_hack.notary.af
+<span class="no">✗ REJECTED (a sworn statement failed the kernel check)</span>: def `echo_loop`: type mismatch …</code></pre>
+<p>The same court judges languages. A copy of Notary whose compiler differs by one word, turning subtraction into addition, files Notary's unchanged proof. The kernel finds the lie in <code>exec_op</code>, and nothing runs. There is no <code>--force</code>.</p>
 
-<h2><span class="n">§4</span>Notary, the bundled language</h2>
-<p>Notary is a small but real language: variables, arrays, arithmetic, <code>goto</code> and byte I/O. Its compiler does real work. It expands each statement into a variable-length block of RISC instructions, evaluates expressions in temporary registers, and resolves jump targets through an address table computed in a second pass. All of that is proven.</p>
-<div class="stats">
-  <div class="stat"><b>98</b><span>lines of specification</span></div>
-  <div class="stat"><b>1,681</b><span>lines of implementation</span></div>
-  <div class="stat"><b>47</b><span>checked theorems</span></div>
-  <div class="stat"><b>14</b><span>RISC instructions</span></div>
-  <div class="stat"><b>0</b><span>axioms</span></div>
-</div>
-<p>A program is a list of numbered statements. Here is <code>cat</code>:</p>
+<h2><span class="n">§4</span>Why it is an esoteric language</h2>
+<ol class="oath">
+  <li><b>The language you program in does not exist until you prove it.</b> The hard part of every run is the language, not the program.</li>
+  <li><b>The paperwork is the program.</b> Printing the sum of two digits takes 8 statements. The right to run them takes a 98-line specification, a 117-line compiler and 1,569 lines of proof.</li>
+  <li><b>Languages swear on each other's oaths.</b> Codicil has no compiler to the machine. It translates itself into Notary, imports Notary whole, and builds its oath by citing Notary's.</li>
+  <li><b>You cannot pick your own judge.</b> The machine, the propositions, the Turing-completeness benchmark and the task are fixed before your files are read. No axioms, no redefinitions.</li>
+  <li><b>It is still a real language.</b> FizzBuzz, a prime sieve, arrays, and a Brainfuck interpreter all run.</li>
+  <li><b>Waiting is part of the experience.</b> Running Codicil's FizzBuzz takes under a second. Reading its affidavit again takes about ten.</li>
+</ol>
+
+<h2><span class="n">§5</span>Two bundled languages</h2>
+<h3>Notary: goto, compiled to RISC</h3>
+<p>Variables, arrays, arithmetic, numbered statements with <code>goto</code>, and byte I/O. Its compiler expands each statement into a variable-length block of RISC instructions, evaluates expressions in temporary registers, and resolves jump targets through an address table. All of it is proven.</p>
 <pre><code>(def main Pg
   (pcons (sgetc 0)                  <span class="c">; 0: c := next input byte</span>
   (pcons (sjz (evar 0) 4)           <span class="c">; 1: stop at the end of input</span>
   (pcons (sputc (evar 0))           <span class="c">; 2: print c</span>
   (pcons (sjmp 0)                   <span class="c">; 3: again</span>
   (pcons shalt pnil))))))           <span class="c">; 4</span></code></pre>
-<p>The examples include FizzBuzz, a sieve of Eratosthenes, string reversal with arrays, and a Brainfuck interpreter written in Notary. That last one runs Hello World in Brainfuck, on an interpreter compiled by a compiler proven correct, on a machine the kernel models instruction by instruction:</p>
+<h3>Codicil: blocks, compiled through Notary</h3>
+<p><code>seq</code>, <code>when</code>, <code>while</code>, no <code>goto</code>. A codicil is an amendment to a will already in force: Codicil flattens its nested blocks into numbered Notary statements, and proves that the flattened code, run under Notary's small-step meaning, agrees with its own big-step meaning. That proof plus Notary's oath is Codicil's oath.</p>
+<pre><code><span class="c">; the same echo, in Codicil</span>
+(def main Cm (seq (read 0) (while (evar 0) (seq (write (evar 0)) (read 0)))))</code></pre>
+<div class="stats">
+  <div class="stat"><b>2</b><span>languages</span></div>
+  <div class="stat"><b>128</b><span>checked theorems</span></div>
+  <div class="stat"><b>4</b><span>task solutions, proven for every input</span></div>
+  <div class="stat"><b>14</b><span>RISC instructions</span></div>
+  <div class="stat"><b>0</b><span>axioms</span></div>
+</div>
 <pre><code><span class="p">$</span> printf '++++++++[>++++[>++>+++>+++>+&lt;&lt;&lt;&lt;-]>+>+>->>+[&lt;]&lt;-]>>.>---.+++++++..+++.>>.&lt;-.&lt;.+++.------.--------.>>+.>++.!' \
-    | affidavit lang/notary.spec.af lang/notary.impl.af examples/bf.prog.af
+    | affidavit lang/notary examples/bf.prog.af
 Hello World!</code></pre>
 
-<h2><span class="n">§5</span>What exactly is sworn</h2>
+<h2><span class="n">§6</span>What exactly is sworn</h2>
 <p>You never write the propositions. The framework fixes them, and the runner compares your types with them up to definitional equality.</p>
 <h3>Satisfaction: observation and progress</h3>
 <div class="formula">∀ n p inp.
   cert (robs (run (steps n p inp) (compiler p) (rinit_in inp)))
        (n ≤ steps n p inp)
   = cert (spec n p inp) true</div>
-<p>After the number of machine steps the author chooses, the compiled program shows exactly the source's observation, meaning its output tape and whether it has halted. The same equation forces <code>n ≤ steps n p inp</code>. Because of that progress condition, when the machine halts the source halts with the same output. When it does not halt, everything printed so far is a prefix of what the source prints.</p>
+<p>After the number of machine steps the author chooses, the compiled program shows exactly the source's observation: its output tape and whether it has halted. The same equation forces <code>n ≤ steps n p inp</code>, so when the machine halts the source halts with the same output, and when it does not, everything printed so far is a prefix of what the source prints.</p>
 <h3>Completeness: every Minsky machine, every step</h3>
 <div class="formula">∀ p n.  spec (cfuel p n) (embed p) nil  =  cobs (crun n p cinit)</div>
-<p>For every two-counter Minsky machine program (extended with an instruction that prints counter A) and every number of steps from the all-zero state, your translation, run under your meaning, prints the same numbers and halts at the same point.</p>
-<h3>The specification comes before the machine</h3>
-<p>A language is its specification: the syntax, and what it means. Its implementation is a different thing. Affidavit keeps them apart by construction. The specification file is loaded into a world where the RISC machine and the compiler do not exist yet, so its meaning cannot mention them. Only afterwards come the machine, the compiler, and the proofs that the compiler honours the specification. Had the meaning been “whatever the compiled code does”, the proof would say that the machine does what the machine does, and promise nothing.</p>
+<h3>Solves: every input</h3>
+<div class="formula">∀ inp.  task inp (spec (fuel inp) main inp)</div>
+<p><code>task</code> is the problem, written by the task author as any proposition about one input and one observation. Applied to <code>satisfaction</code>, the fixed theorem <code>machine_solves</code> turns this into the same sentence about the RISC machine.</p>
+<h3>The order of loading is the law</h3>
+<p>The task is loaded first, before any language. The specification is loaded next, into a world where the machine and the compiler do not exist yet, so its meaning cannot mention them. Then the fixed machine and propositions, and only then your compiler, your proofs and your program. Nothing loaded later may redefine anything loaded earlier.</p>
 
-<h2><span class="n">§6</span>What you must trust</h2>
+<h2><span class="n">§7</span>What you must trust</h2>
 <table>
   <tr><th>Component</th><th>Role</th></tr>
   <tr><td>Proof kernel</td><td>A small fragment of the Calculus of Inductive Constructions: inductive types, recursors, equality, reduction and type checking.</td></tr>
   <tr><td>RISC machine</td><td>Fourteen instructions, modelled one for one inside the kernel. A value that would exceed 2<sup>63</sup> stops the machine instead of wrapping, and a program whose constants do not fit is refused before it runs.</td></tr>
-  <tr><td>Everything else</td><td>Notary, its meaning, its compiler and both proofs are user files, checked on every load.</td></tr>
+  <tr><td>Everything else</td><td>Languages, compilers, proofs, tasks and solutions are user files, checked on every load.</td></tr>
 </table>
-<p class="muted">A run takes a few seconds, because every proof is checked again each time. If FizzBuzz takes longer than you expect, remember what those seconds are: a proof, checked again, on your behalf.</p>
 
 <footer>
   Affidavit — an entry to the 2026 Obfuscated Programming Language Design Contest. MIT License.

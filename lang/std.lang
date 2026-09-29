@@ -33,21 +33,34 @@
           (Nat_rec (lambda (_ Nat) Bool) false (lambda ((k Nat) (_ Bool)) (ih k)) n)))
       m)))
 
-; 剰余 mod a b(b = 0 なら a)。0 から a まで数え上げ、b に達したら 0 に戻す。
+; 剰余 mod a b(b = 0 なら a)。a 回数え上げる。r = いまの剰余、d = b に達するまでの残り(0 なら次で 0 に戻る)。
+; (カーネルは名前呼びで簡約するので、同じ部分項を 2 度使わない形に書く。)
 (def mod (-> Nat (-> Nat Nat))
   (lambda ((a Nat) (b Nat))
     (Nat_rec (lambda (_ Nat) Nat)
-      O
-      (lambda ((k Nat) (r Nat)) (iteN (eqb (S r) b) O (S r)))
-      a)))
+      a
+      (lambda ((b1 Nat) (_ Nat))
+        (Nat_rec (lambda (_ Nat) (-> Nat (-> Nat Nat)))
+          (lambda ((r Nat) (d Nat)) r)
+          (lambda ((k Nat) (ih (-> Nat (-> Nat Nat))))
+            (lambda ((r Nat) (d Nat))
+              (Nat_rec (lambda (_ Nat) Nat) (ih O b1) (lambda ((d1 Nat) (_ Nat)) (ih (S r) d1)) d)))
+          a O b1))
+      b)))
 
-; 商 div a b(b = 0 なら 0)。1..a のうち b で割り切れるものを数える。
+; 商 div a b(b = 0 なら 0)。同じく a 回数え上げ、b に達するたびに q を 1 増やす。
 (def div (-> Nat (-> Nat Nat))
   (lambda ((a Nat) (b Nat))
     (Nat_rec (lambda (_ Nat) Nat)
       O
-      (lambda ((k Nat) (q Nat)) (iteN (eqb (mod (S k) b) O) (S q) q))
-      a)))
+      (lambda ((b1 Nat) (_ Nat))
+        (Nat_rec (lambda (_ Nat) (-> Nat (-> Nat Nat)))
+          (lambda ((q Nat) (d Nat)) q)
+          (lambda ((k Nat) (ih (-> Nat (-> Nat Nat))))
+            (lambda ((q Nat) (d Nat))
+              (Nat_rec (lambda (_ Nat) Nat) (ih (S q) b1) (lambda ((d1 Nat) (_ Nat)) (ih q d1)) d)))
+          a O b1))
+      b)))
 
 ; リストの先頭を落とす(nil の tail は nil)
 (def rtl (-> List List)
@@ -303,3 +316,12 @@
     (trans Nat (plus n (S O)) (S (plus n O)) (S n)
       (plus_n_S n O)
       (cong Nat Nat (lambda (z Nat) (S z)) (plus n O) n (plus_n_O n)))))
+
+; 反転(出力テープは新しい順なので、書いた順に直すのに使う)
+(def rev_app (-> List (-> List List))
+  (lambda (l List)
+    (List_rec (lambda (_ List) (-> List List))
+      (lambda (acc List) acc)
+      (lambda ((x Nat) (r List) (ih (-> List List))) (lambda (acc List) (ih (cons x acc))))
+      l)))
+(def rev (-> List List) (lambda (l List) (rev_app l nil)))

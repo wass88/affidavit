@@ -109,42 +109,36 @@ pub fn check_contract(env: &Env, spec_names: &HashSet<String>) -> Vec<Item> {
 ///
 /// | 語       | 要件                                                          |
 /// |----------|---------------------------------------------------------------|
-/// | pre      | 型 = List → Bool、課題ファイルで定義されていること              |
-/// | post     | 型 = List → List → Bool、課題ファイルで定義されていること       |
-/// | solution | 型 = Solves Src spec main pre post _(conv で厳密一致)         |
+/// | task     | 型 = List → Obs → Type0(問題そのものの命題)、課題ファイルで定義 |
+/// | solution | 型 = Solves Src spec main task _(conv で厳密一致)             |
 pub fn check_task(env: &Env, spec_names: &HashSet<String>, task_names: &HashSet<String>) -> Vec<Item> {
-    let in_task = |name: &str, want: Term| -> Result<(), String> {
-        check_typed(env, name, &want)?;
-        if task_names.contains(name) {
+    let task = check_typed(env, "task", &arrow(c("List"), arrow(c("Obs"), Term::Sort(0)))).and_then(|_| {
+        if task_names.contains("task") {
             Ok(())
         } else {
-            Err(format!("`{}` must be defined in the task file", name))
+            Err("`task` must be defined in the task file".into())
         }
-    };
+    });
     let solution = source_type(env, spec_names).and_then(|s| {
         let ty = env.type_of_const("solution").ok_or("`solution` is not defined")?;
         let (h, args) = spine(&ty);
-        if !matches!(h, Term::Const(ref x) if x == "Solves") || args.len() != 6 {
+        if !matches!(h, Term::Const(ref x) if x == "Solves") || args.len() != 5 {
             return Err("the type of `solution` must be (Solves …)".into());
         }
-        for (i, want) in [s, c("spec"), c("main"), c("pre"), c("post")].iter().enumerate() {
+        for (i, want) in [s, c("spec"), c("main"), c("task")].iter().enumerate() {
             if !conv(env, &args[i], want) {
                 return Err(format!("argument {} of (Solves …) does not match", i + 1));
             }
         }
         Ok(())
     });
-    vec![
-        item("pre", in_task("pre", arrow(c("List"), c("Bool")))),
-        item("post", in_task("post", arrow(c("List"), arrow(c("List"), c("Bool"))))),
-        item("solution", solution),
-    ]
+    vec![item("task", task), item("solution", solution)]
 }
 
 /// 言語の宣誓とプログラムの宣誓を合わせた、実機上の定理を組み立てて型検査する。
 ///
-///   machine_solves Src compiler spec steps main pre post fuel satisfaction solution
-///     : ∀ 入力. pre 入力 = true → accepts post 入力 (実機を steps (fuel 入力) main 入力 歩) = true
+///   machine_solves Src compiler spec steps main task fuel satisfaction solution
+///     : ∀ 入力. task 入力 (実機を steps (fuel 入力) main 入力 歩走らせた観測)
 ///
 /// 契約と課題の検査がすべて通っていることが前提。返り値は定理の型。
 pub fn machine_theorem(env: &Env) -> Result<Term, String> {
@@ -164,9 +158,8 @@ pub fn machine_theorem(env: &Env) -> Result<Term, String> {
             c("spec"),
             arg("satisfaction", "Sat", 3)?,
             c("main"),
-            c("pre"),
-            c("post"),
-            arg("solution", "Solves", 5)?,
+            c("task"),
+            arg("solution", "Solves", 4)?,
             c("satisfaction"),
             c("solution"),
         ],

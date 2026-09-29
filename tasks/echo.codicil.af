@@ -70,38 +70,7 @@
       r)))
 
 ; rev (rev_app l a) は a を戻して l を続けたもの。a = nil で rev (rev l) = l
-(def cdc_echo_rev_rev
-  (forall (l List) (forall (a List) (Eq List (rev_app (rev_app l a) nil) (rev_app a l))))
-  (lambda (l List)
-    (List_rec
-      (lambda (l List) (forall (a List) (Eq List (rev_app (rev_app l a) nil) (rev_app a l))))
-      (lambda (a List) (refl List (rev_app a nil)))
-      (lambda ((x Nat) (l List) (ih (forall (a List) (Eq List (rev_app (rev_app l a) nil) (rev_app a l)))))
-        (lambda (a List) (ih (cons x a))))
-      l)))
-
-; eqL l l = true
-(def cdc_echo_eqL_refl (forall (l List) (Eq Bool (eqL l l) true))
-  (lambda (l List)
-    (List_rec (lambda (l List) (Eq Bool (eqL l l) true))
-      (refl Bool true)
-      (lambda ((x Nat) (r List) (ih (Eq Bool (eqL r r) true)))
-        (trans Bool (and (eqb x x) (eqL r r)) (eqL r r) true
-          (cong Bool Bool (lambda (b Bool) (and b (eqL r r))) (eqb x x) true (eqb_refl x))
-          ih))
-      l)))
-
-; 宣誓: 最初の read の後の状態に不変条件を当て、観測を書き換える
-(def solution (Solves Cm spec main pre post fuel)
-  (lambda ((inp List) (hp (Eq Bool (pre inp) true)))
-    (J Obs (obs (rev_app inp nil) true)
-      (lambda ((o Obs) (_ (Eq Obs (obs (rev_app inp nil) true) o))) (Eq Bool (accepts post inp o) true))
-      ; 終わっていて、rev (rev inp) = inp
-      (J List inp
-        (lambda ((m List) (_ (Eq List inp m))) (Eq Bool (eqL m inp) true))
-        (cdc_echo_eqL_refl inp)
-        (rev_app (rev_app inp nil) nil)
-        (eq_sym List (rev_app (rev_app inp nil) nil) inp (cdc_echo_rev_rev inp nil)))
-      (spec (fuel inp) main inp)
-      (eq_sym Obs (spec (fuel inp) main inp) (obs (rev_app inp nil) true)
-        (cdc_echo_loop inp hp (lambda (_ Nat) O) nil)))))
+; 課題の命題: nonzero inp = true → 観測 = obs (rev inp) true。ループの補題そのもの
+(def solution (Solves Cm spec main task fuel)
+  (lambda ((inp List) (hp (Eq Bool (nonzero inp) true)))
+    (cdc_echo_loop inp hp (lambda (_ Nat) O) nil)))

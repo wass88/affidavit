@@ -260,6 +260,8 @@ fn tasks_are_solved_for_every_input() {
     solve(include_str!("../tasks/sum.task.af"), NOTARY, include_str!("../tasks/sum.notary.af")).expect("sum");
     // 同じ課題を別の言語で
     solve(echo, CODICIL, include_str!("../tasks/echo.codicil.af")).expect("echo in Codicil");
+    // 入力のない課題: 証明はカーネルの計算そのもの
+    solve(include_str!("../tasks/fizzbuzz.task.af"), NOTARY, include_str!("../tasks/fizzbuzz.notary.af")).expect("fizzbuzz");
 }
 
 /// ★ テストケースのハック: 短い入力なら echo と同じ出力。だが全入力についての宣誓は通らない。
@@ -272,7 +274,7 @@ fn test_case_hacks_are_rejected() {
 /// ★ 課題の性質を解答側で書き換えることはできない(課題ファイルが先に読み込まれる)。
 #[test]
 fn solutions_cannot_redefine_the_task() {
-    let sol = "(def post (-> List (-> List Bool)) (lambda ((i List) (o List)) true))";
+    let sol = "(def task (-> List (-> Obs Type0)) (lambda ((i List) (o Obs)) Unit))";
     let err = solve(include_str!("../tasks/echo.task.af"), NOTARY, sol).unwrap_err();
     assert!(err.contains("already defined"), "{err}");
 }

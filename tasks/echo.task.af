@@ -1,23 +1,17 @@
 ; ============================================================================
 ;  echo.task.af ── 課題: 入力をそのまま出力する
 ;
-;  テストケースはない。性質だけを書く。
-;    pre  : 入力に NUL(0)を含まない(0 は入力の終わりの印)
-;    post : 出力(書いた順)= 入力
+;  問題そのものを命題として書く。テストケースはない。
+;
+;    task inp o :=  inp が 0 を含まない  →  o = obs (rev inp) true
+;
+;  o は観測(出力テープと停止)。出力テープは新しい順に積まれるので、
+;  「inp を先頭から順に書いて止まった」は obs (rev inp) true になる。
+;  0 は入力の終わりの印として使ってよい(だから前提に入れる)。
 ;
 ;  課題ファイルは言語よりも機械よりも前に読み込まれる。どの言語で解いてもよい。
 ;    affidavit task tasks/echo.task.af lang/notary tasks/echo.notary.af
 ; ============================================================================
-
-; リストの等しさ
-(def eqL (-> List (-> List Bool))
-  (lambda (l List)
-    (List_rec (lambda (_ List) (-> List Bool))
-      (lambda (m List) (List_rec (lambda (_ List) Bool) true (lambda ((y Nat) (t List) (_ Bool)) false) m))
-      (lambda ((x Nat) (r List) (ih (-> List Bool)))
-        (lambda (m List)
-          (List_rec (lambda (_ List) Bool) false (lambda ((y Nat) (t List) (_ Bool)) (and (eqb x y) (ih t))) m)))
-      l)))
 
 ; どの要素も 0 でない
 (def nonzero (-> List Bool)
@@ -26,5 +20,6 @@
       (lambda ((x Nat) (r List) (ih Bool)) (and (Nat_rec (lambda (_ Nat) Bool) false (lambda ((k Nat) (_ Bool)) true) x) ih))
       l)))
 
-(def pre (-> List Bool) nonzero)
-(def post (-> List (-> List Bool)) (lambda ((inp List) (out List)) (eqL out inp)))
+(def task (-> List (-> Obs Type0))
+  (lambda ((inp List) (o Obs))
+    (-> (Eq Bool (nonzero inp) true) (Eq Obs o (obs (rev inp) true)))))
