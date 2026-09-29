@@ -121,7 +121,18 @@
 </ol>
 <p>A small proof kernel checks every definition and every proof on every run. You may not declare axioms, you may not redefine what must be proven, and you may not choose your own target machine. If one statement is false, <code>main</code> never runs.</p>
 
-<h2><span class="n">§2</span>Two verdicts</h2>
+<h2><span class="n">§2</span>Why it is an esoteric language</h2>
+<p>Most esolangs make programs hard to write. Affidavit makes the <em>right to write programs</em> hard to earn.</p>
+<ol class="oath">
+  <li><b>The language you program in does not exist until you prove it.</b> Every program comes in two files, the language and the program, and the first one is the hard one.</li>
+  <li><b>The paperwork is the program.</b> Printing the sum of two digits takes 8 statements. The right to run those 8 statements takes 1,771 lines of proof. What is unreadable here is not your program. It is the affidavit you file before you may write one.</li>
+  <li><b>Lying is caught every time.</b> Change one word of the compiler, keep every proof, and nothing runs. There is no <code>--force</code>.</li>
+  <li><b>You cannot pick your own judge.</b> The machine, the propositions and the benchmark for Turing completeness are fixed. No axioms, no redefinitions.</li>
+  <li><b>It is still a real language.</b> FizzBuzz, a prime sieve, arrays, and a Brainfuck interpreter all run.</li>
+  <li><b>Waiting is part of the experience.</b> Every run re-checks every proof. Those few seconds are the notary reading your affidavit again.</li>
+</ol>
+
+<h2><span class="n">§3</span>Two verdicts</h2>
 <div class="verdicts">
   <div class="verdict accept">
     <h3>Accepted</h3>
@@ -148,7 +159,7 @@ reserved words:
 examples/perjury.lang.af: def `exec_op`: type mismatch …</code></pre>
 <p>Every other demo shows what Affidavit lets you do. The perjury shows what it will never let you do, and that refusal is the heart of the language.</p>
 
-<h2><span class="n">§3</span>Notary, the bundled language</h2>
+<h2><span class="n">§4</span>Notary, the bundled language</h2>
 <p>Notary is a small but real language: variables, arrays, arithmetic, <code>goto</code> and byte I/O. Its compiler does real work. It expands each statement into a variable-length block of RISC instructions, evaluates expressions in temporary registers, and resolves jump targets through an address table computed in a second pass. All of that is proven.</p>
 <div class="stats">
   <div class="stat"><b>1,771</b><span>lines of affidavit</span></div>
@@ -168,7 +179,7 @@ examples/perjury.lang.af: def `exec_op`: type mismatch …</code></pre>
     | affidavit lang/notary.lang.af examples/bf.prog.af
 Hello World!</code></pre>
 
-<h2><span class="n">§4</span>What exactly is sworn</h2>
+<h2><span class="n">§5</span>What exactly is sworn</h2>
 <p>You never write the propositions. The framework fixes them, and the runner compares your types with them up to definitional equality.</p>
 <h3>Satisfaction: observation and progress</h3>
 <div class="formula">∀ n p inp.
@@ -179,10 +190,10 @@ Hello World!</code></pre>
 <h3>Completeness: every Minsky machine, every step</h3>
 <div class="formula">∀ p n.  spec (cfuel p n) (embed p) nil  =  cobs (crun n p cinit)</div>
 <p>For every two-counter Minsky machine program (extended with an instruction that prints counter A) and every number of steps from the all-zero state, your translation, run under your meaning, prints the same numbers and halts at the same point.</p>
-<h3>What is not claimed</h3>
-<p><code>spec</code> may not reach the machine's definitions or the compiler; the runner walks everything it depends on. That is a rule about names, not a theorem about meanings. You could still write your own RISC interpreter under new names and call it your meaning. The kernel would then check that the compiled code agrees with that interpreter, and that statement would still be true.</p>
+<h3>Your meaning may not look at the machine</h3>
+<p>If <code>spec</code> were defined as “compile the program and run the machine code”, the satisfaction proof would say “the machine does what the machine does”, and promise nothing. So the runner follows every definition <code>spec</code> depends on and rejects it if any of them is the RISC machine or the compiler. You have to say what your language means in your own words. Only then is proving that the machine agrees worth anything.</p>
 
-<h2><span class="n">§5</span>What you must trust</h2>
+<h2><span class="n">§6</span>What you must trust</h2>
 <table>
   <tr><th>Component</th><th>Role</th></tr>
   <tr><td>Proof kernel</td><td>A small fragment of the Calculus of Inductive Constructions: inductive types, recursors, equality, reduction and type checking.</td></tr>

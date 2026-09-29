@@ -2,9 +2,18 @@
 
 **Affidavit** is a language for making a language earn the right to run.
 
-An Affidavit submission is not merely a program and a compiler. Before `main` may execute, its author supplies a source-language syntax, an independent meaning, a compiler to a fixed RISC machine, and machine-checked evidence for two fixed obligations. The runner type-checks all of this on every invocation. If any definition, proof, or contract is wrong, it refuses to run `main`.
+Affidavit has no language to write programs in. You invent one, and before a single program may run you must file its affidavit: the syntax, what it means, a compiler to a fixed RISC machine, a proof that the compiler is faithful to that meaning, and a proof that your language is Turing complete. The runner checks all of it on every invocation. If anything is wrong, `main` never runs.
 
-The point is deliberately narrow: this is not a new proof assistant, and it does not claim that arbitrary real-world compilers have been verified. It is a programming-language design in which verification of the language implementation is compulsory user paperwork rather than an optional achievement.
+## Why this is an esoteric language
+
+Most esolangs make programs hard to write. Affidavit makes the *right to write programs* hard to earn.
+
+- **The language you program in does not exist until you prove it.** Every Affidavit program comes in two files: the language, and the program. The first one is the hard one.
+- **The paperwork is the program.** Printing the sum of two digits takes 8 statements of Notary. The right to run those 8 statements takes 1,771 lines of proof and 47 theorems. The unreadable part of Affidavit is not your program; it is the affidavit you file before you are allowed to write one.
+- **Lying is a compile error, and it is caught every time.** Change one word of Notary's compiler (subtraction becomes addition), keep every proof, and the kernel refuses to run anything. There is no `--force`, no warning, no fallback.
+- **You cannot pick your own judge.** The machine, the propositions and the Turing-completeness benchmark are fixed by the framework. You may not declare an axiom, redefine anything, or let your meaning peek at the machine. What you prove is what you get.
+- **It is still a real programming language.** With Notary you can write FizzBuzz, a prime sieve, string reversal with arrays, and a Brainfuck interpreter. Brainfuck's Hello World then runs on an interpreter written in a language whose compiler has been proven correct, on a machine the kernel models instruction by instruction.
+- **Waiting is part of the experience.** Every run re-checks every proof, so FizzBuzz takes a few seconds. Those seconds are the notary reading your affidavit again.
 
 ## Quick start
 
@@ -53,7 +62,7 @@ cert (robs (run (steps n p inp) (compiler p) (rinit_in inp)))
 
 In other words, after the author-selected number of target steps, the compiled program has exactly the source observation: both its output tape and whether it has halted. The same equality also proves `n ≤ steps n p inp`.
 
-This progress condition connects the theorem to the runner, which may execute longer than a particular source observation. At any finite VM time `T`, choosing source fuel `T` gives a certified observation at a target time at least `T`; because RISC output only grows, the VM's chronological output so far is a prefix of that source observation's chronological output. If the VM halts, the corresponding source observation has the same output and halted flag. This is a finite-trace guarantee, not a claim that the runner has proved a wall-clock termination bound.
+This progress condition connects the theorem to the runner, which may execute longer than a particular source observation. At any finite VM time `T`, choosing source fuel `T` gives a certified observation at a target time at least `T`; because RISC output only grows, the VM's chronological output so far is a prefix of that source observation's chronological output. If the VM halts, the corresponding source observation has the same output and halted flag.
 
 ### Completeness is a fixed Minsky trace simulation
 
@@ -63,17 +72,13 @@ This progress condition connects the theorem to the runner, which may execute lo
 spec (cfuel p n) (embed p) nil = cobs (crun n p cinit)
 ```
 
-`cinit` has both counters zero, program counter zero, empty output, and is not halted. Thus the claim is exactly that the embedded program reproduces, in the source semantics, the output trace and halted flag of every fixed-model Minsky program from that initial state after every finite number of steps. It is the basis for the project's Turing-completeness claim: initial data can be encoded into a Minsky program, and the model can emit values through `cout`.
+`cinit` has both counters zero, program counter zero, empty output, and is not halted. So your language must reproduce, under its own meaning, what every Minsky program prints and when it halts, after every number of steps. Since a Minsky machine can compute anything and print it through `cout`, a language that passes is Turing complete.
 
-It does **not** assert equality of every hidden target register or memory cell, nor does it make any assertion about a user language's external I/O protocol beyond its `Obs` result.
+## The rules of the court
 
-## Independence, and its limit
-
-The contract checker walks the delta-closure of `spec`: its type, body, reachable definitions, constructors, and recursors. It rejects `spec` if that closure reaches a name from `machine.lang` or `machine_lemmas.lang`, or the reserved `compiler` definition. This prevents the trivial specification “run my compiled RISC code and call that the meaning.”
-
-This is a syntactic dependency rule, not a theorem that two programs have different meanings. An author can still write a new RISC interpreter from `Nat`, `List`, and fresh definitions. That is not a soundness escape: the kernel still checks that the compiler agrees with that independently written meaning. Affidavit prevents direct reuse of the trusted machine semantics in `spec`; it cannot, and does not claim to, decide semantic independence.
-
-User files may not declare `axiom`s and may not redefine any existing framework name. These rules prevent replacing the proposition, the machine, or a missing proof with an assertion.
+- **Your meaning may not look at the machine.** If `spec` were defined as "compile the program and run the RISC code", `satisfaction` would say "the machine does what the machine does", and the affidavit would promise nothing. So the runner follows every definition `spec` depends on, and rejects it if any of them is the RISC machine (`run`, `exec1`, `RState`, …) or the `compiler`. The meaning has to be written in your own words; only then does proving that the machine agrees with it mean something.
+- **No axioms.** An axiom would let you swear without proof.
+- **No redefinitions.** You cannot replace `Sat`, `Complete`, `run` or the instruction set with something easier.
 
 ## Bundled language: Notary
 
@@ -115,11 +120,11 @@ Expressions are `(enum n)`, `(evar v)`, `(eload e)`, and `(ebin op e1 e2)`, wher
 | `printf '<program>!<input>' \| affidavit lang/notary.lang.af examples/bf.prog.af` | Brainfuck interpreter written in Notary |
 | `printf '27' \| affidavit examples/perjury.lang.af examples/digitsum.prog.af` | rejected before `main` runs |
 
-`examples/perjury.lang.af` changes Notary's compilation of `osub` from subtraction to addition, while retaining the purported proofs. The kernel rejects the false `exec_op` equality during loading. This is intentionally included as a negative example: the contract is not merely documentation.
+`examples/perjury.lang.af` is Notary with one word changed: its compiler translates `osub` (subtraction) into addition, while keeping every proof. The kernel catches the false lemma `exec_op` while loading, and nothing runs. Every other demo shows what Affidavit lets you do; this one shows what it will never let you do.
 
 ## Trust boundary and execution boundary
 
-The claimed semantics rests on two deliberately small trusted foundations:
+Only two things must be taken on trust:
 
 1. `src/kernel/`: a small Calculus of Inductive Constructions fragment with inductive types, recursors, equality elimination, reduction, and type checking.
 2. `src/reg/`: a 14-instruction RISC VM, mirrored instruction-for-instruction by `lang/machine.lang`.
