@@ -21,7 +21,7 @@ pub fn infer(env: &Env, ctx: &mut Vec<Term>, t: &Term) -> Tc<Term> {
         Term::Const(name) => env
             .type_of_const(name)
             .ok_or_else(|| format!("unknown constant `{}`", name)),
-        Term::App(f, x) => {
+        Term::App(f, x, _) => {
             let tf = infer(env, ctx, f)?;
             match whnf(env, &tf) {
                 Term::Pi(_, a, b) => {

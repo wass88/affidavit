@@ -98,7 +98,7 @@ fn try_j(env: &Env, args: &[Term]) -> Option<Term> {
 pub fn normalize(env: &Env, t: &Term) -> Term {
     let h = whnf(env, t);
     match h {
-        Term::App(_, _) => {
+        Term::App(..) => {
             let (head, args) = spine(&h);
             let head = normalize(env, &head);
             let args: Vec<Term> = args.iter().map(|a| normalize(env, a)).collect();
@@ -126,7 +126,7 @@ pub fn conv(env: &Env, a: &Term, b: &Term) -> bool {
         (Term::Var(i), Term::Var(j)) => i == j,
         (Term::Sort(i), Term::Sort(j)) => i == j,
         (Term::Const(x), Term::Const(y)) => x == y,
-        (Term::App(_, _), Term::App(_, _)) => {
+        (Term::App(..), Term::App(..)) => {
             let (hf, af) = spine(&a);
             let (hg, ag) = spine(&b);
             af.len() == ag.len()

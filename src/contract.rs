@@ -79,7 +79,7 @@ fn consts_in(t: &Term, out: &mut Vec<String>) {
     match t {
         Term::Var(_) | Term::Sort(_) => {}
         Term::Const(n) => out.push(n.to_string()),
-        Term::Pi(_, a, b) | Term::Lam(_, a, b) | Term::App(a, b) => {
+        Term::Pi(_, a, b) | Term::Lam(_, a, b) | Term::App(a, b, _) => {
             consts_in(a, out);
             consts_in(b, out);
         }
