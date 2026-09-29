@@ -17,8 +17,8 @@ pub enum Term {
     Pi(Name, Rc<Term>, Rc<Term>),
     /// λ(x:A).t
     Lam(Name, Rc<Term>, Rc<Term>),
-    /// 適用
-    App(Rc<Term>, Rc<Term>, usize),
+    /// 適用。3 つ目は自由変数の上界のキャッシュで、`Term::mk_app` だけが作れる。
+    App(Rc<Term>, Rc<Term>, Fv),
     /// グローバル定数(定義/帰納型/コンストラクタ/再帰子)
     Const(Name),
 }
@@ -48,11 +48,16 @@ pub fn apps(f: Term, args: &[Term]) -> Term {
     args.iter().fold(f, |acc, a| app(acc, a.clone()))
 }
 
+/// App ノードの自由変数の上界。フィールドは非公開なので、このモジュールの外では
+/// 値を作れない(= 偽の上界を持つ App は作れない)。
+#[derive(Clone, Copy, Debug)]
+pub struct Fv(usize);
+
 impl Term {
     /// 適用ノードを作る(自由変数の上界をキャッシュする)。
     pub fn mk_app(f: Rc<Term>, x: Rc<Term>) -> Term {
         let b = f.fv_bound().max(x.fv_bound());
-        App(f, x, b)
+        App(f, x, Fv(b))
     }
 
     /// 自由変数の上界: すべての自由変数 k について k < 返り値。閉じた項なら 0。
@@ -62,7 +67,7 @@ impl Term {
             Var(k) => k + 1,
             Sort(_) | Const(_) => 0,
             Pi(_, a, b) | Lam(_, a, b) => a.fv_bound().max(b.fv_bound().saturating_sub(1)),
-            App(_, _, b) => *b,
+            App(_, _, b) => b.0,
         }
     }
 
@@ -148,6 +153,85 @@ pub fn show(t: &Term) -> String {
             }
             s.push(')');
             s
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! 自由変数の上界による共有(shift/subst の早期 return)が、素朴な実装と同じ結果になることの確認。
+    use super::*;
+
+    fn naive_shift(t: &Term, d: isize, c: usize) -> Term {
+        match t {
+            Var(k) => Var(if *k >= c { (*k as isize + d) as usize } else { *k }),
+            Sort(u) => Sort(*u),
+            Const(s) => Const(s.clone()),
+            Pi(n, a, b) => Pi(n.clone(), Rc::new(naive_shift(a, d, c)), Rc::new(naive_shift(b, d, c + 1))),
+            Lam(n, a, b) => Lam(n.clone(), Rc::new(naive_shift(a, d, c)), Rc::new(naive_shift(b, d, c + 1))),
+            App(f, x, _) => Term::mk_app(Rc::new(naive_shift(f, d, c)), Rc::new(naive_shift(x, d, c))),
+        }
+    }
+
+    fn naive_subst(t: &Term, j: usize, s: &Term) -> Term {
+        match t {
+            Var(k) if *k == j => naive_shift(s, j as isize, 0),
+            Var(k) => Var(if *k > j { *k - 1 } else { *k }),
+            Sort(u) => Sort(*u),
+            Const(c) => Const(c.clone()),
+            Pi(n, a, b) => Pi(n.clone(), Rc::new(naive_subst(a, j, s)), Rc::new(naive_subst(b, j + 1, s))),
+            Lam(n, a, b) => Lam(n.clone(), Rc::new(naive_subst(a, j, s)), Rc::new(naive_subst(b, j + 1, s))),
+            App(f, x, _) => Term::mk_app(Rc::new(naive_subst(f, j, s)), Rc::new(naive_subst(x, j, s))),
+        }
+    }
+
+    /// 真の自由変数の上界(キャッシュを使わない)
+    fn true_bound(t: &Term) -> usize {
+        match t {
+            Var(k) => k + 1,
+            Sort(_) | Const(_) => 0,
+            Pi(_, a, b) | Lam(_, a, b) => true_bound(a).max(true_bound(b).saturating_sub(1)),
+            App(f, x, _) => true_bound(f).max(true_bound(x)),
+        }
+    }
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self, n: u64) -> u64 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (self.0 >> 33) % n
+        }
+    }
+
+    fn gen(r: &mut Rng, depth: usize, size: u32) -> Term {
+        if size == 0 {
+            return match r.next(3) {
+                0 => Var(r.next(depth as u64 + 3) as usize),
+                1 => Const("c".into()),
+                _ => Sort(0),
+            };
+        }
+        match r.next(4) {
+            0 => pi("x", gen(r, depth, size / 2), gen(r, depth + 1, size / 2)),
+            1 => lam("x", gen(r, depth, size / 2), gen(r, depth + 1, size / 2)),
+            _ => app(gen(r, depth, size / 2), gen(r, depth, size / 2)),
+        }
+    }
+
+    #[test]
+    fn sharing_agrees_with_naive_substitution() {
+        let mut r = Rng(12345);
+        for _ in 0..20000 {
+            let t = gen(&mut r, 0, 16);
+            let s = gen(&mut r, 0, 8);
+            assert_eq!(t.fv_bound(), true_bound(&t), "cached bound of {}", show(&t));
+            let j = r.next(4) as usize;
+            assert_eq!(show(&t.subst(j, &s)), show(&naive_subst(&t, j, &s)), "subst {} {} {}", show(&t), j, show(&s));
+            let d = r.next(5) as isize - 1;
+            let c = r.next(4) as usize;
+            if d >= 0 || t.fv_bound() == 0 || true_bound(&t) <= c {
+                assert_eq!(show(&t.shift(d, c)), show(&naive_shift(&t, d, c)), "shift {} {} {}", show(&t), d, c);
+            }
         }
     }
 }

@@ -93,7 +93,7 @@ fn run(files: &[String]) -> ExitCode {
     let machine_code = match reflect_rprog(&env, &rprog) {
         Ok(m) => m,
         Err(e) => {
-            eprintln!("internal error: {}", e);
+            eprintln!("REFUSED: {}", e);
             return ExitCode::FAILURE;
         }
     };
@@ -111,7 +111,7 @@ fn run(files: &[String]) -> ExitCode {
             ExitCode::FAILURE
         }
         Halt::Overflow => {
-            eprintln!("error: a value exceeded 2^63; the run left the verified model");
+            eprintln!("(stopped: a value would exceed 2^63, outside what this machine can represent; the output so far is a prefix of the sworn output)");
             ExitCode::FAILURE
         }
     }

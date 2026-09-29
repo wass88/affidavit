@@ -42,18 +42,22 @@ pub fn nat_to_u64(env: &Env, t: &Term) -> Option<u64> {
     }
 }
 
-fn nat(env: &Env, t: &Term) -> Result<Word, String> {
-    nat_to_u64(env, t)
-        .map(|n| n as Word)
-        .ok_or_else(|| format!("not a numeral: {}", show(t)))
+fn nat(env: &Env, t: &Term) -> Result<u64, String> {
+    nat_to_u64(env, t).ok_or_else(|| format!("not a numeral: {}", show(t)))
+}
+
+/// 自然数を VM の型へ。黙って切り詰めると VM がカーネルの意味からずれるので、
+/// 収まらない値は実行自体を拒否する。
+fn fit<T: TryFrom<u64>>(n: u64, what: &str) -> Result<T, String> {
+    T::try_from(n).map_err(|_| format!("{} {} is too large for the machine; refusing to run", what, n))
 }
 
 fn reflect_ri(env: &Env, t: &Term) -> Result<Instr, String> {
     let nf = normalize(env, t);
     let (h, a) = spine(&nf);
-    let r = |i: usize| -> Result<u32, String> { Ok(nat(env, &a[i])? as u32) };
-    let w = |i: usize| -> Result<Word, String> { nat(env, &a[i]) };
-    let u = |i: usize| -> Result<usize, String> { Ok(nat(env, &a[i])? as usize) };
+    let r = |i: usize| -> Result<u32, String> { fit(nat(env, &a[i])?, "register") };
+    let w = |i: usize| -> Result<Word, String> { fit(nat(env, &a[i])?, "immediate") };
+    let u = |i: usize| -> Result<usize, String> { fit(nat(env, &a[i])?, "jump target") };
     let Term::Const(c) = &h else {
         return Err(format!("not an RI value: {}", show(&nf)));
     };
