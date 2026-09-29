@@ -2,22 +2,23 @@
 
 > Execution is not a right. It is a sworn statement, notarized by a proof kernel.
 
-In most languages you write a program and the compiler runs it.
-In Affidavit you are not allowed to write *the* language. You must first bring your own:
+In most languages you write a program and a compiler runs it.
+In Affidavit there is no language to write programs in. You bring your own, and before a single
+program may run you must file an affidavit about it:
 
-1. its **syntax** (an inductive type),
-2. its **meaning** (a structural interpreter — the specification),
-3. a **compiler** from it down to a fixed RISC machine,
-4. a sworn statement that the compiler is **faithful** to the meaning, for all programs, all inputs and all step counts,
-5. a sworn statement that the language is **Turing complete**, by running an arbitrary Minsky machine,
-6. and only then, a **program**.
+1. its **syntax**,
+2. its **meaning**, as an interpreter that is not allowed to mention the machine,
+3. a **compiler** from it to a fixed RISC machine,
+4. a sworn proof that the compiled code **behaves exactly as the meaning says**, for every program, every input and every step count,
+5. a **translation** of an arbitrary Minsky machine into your language,
+6. a sworn proof that the translation **reproduces every Minsky machine** (so your language is Turing complete).
 
-All six are ordinary definitions in one S-expression file. Loading the file type-checks every
-definition in a small Calculus of Inductive Constructions kernel, so a statement that fails to
-check stops the load and nothing runs. The runner then normalizes `(compiler main)` to RISC code
-and executes it on the real register machine.
+Only then does it accept a **program**. The kernel checks every statement on every run. If one of
+them is false, nothing runs.
 
-The bundled language `lang/ram.lang.af` is 850 lines of S-expressions. Its main purpose is to add two digits.
+The bundled language is **Notary**: variables, arrays, arithmetic, `goto` and byte I/O. Its
+affidavit is 1,771 lines of S-expressions and 47 theorems. With it you can write FizzBuzz,
+a prime sieve, or a Brainfuck interpreter.
 
 ## Quick start
 
@@ -25,8 +26,7 @@ With Docker:
 
 ```sh
 docker build -t affidavit .
-printf 27 | docker run -i --rm affidavit lang/ram.lang.af examples/digitsum.prog.af   # 9
-docker run -i --rm affidavit lang/ram.lang.af examples/hello.prog.af < /dev/null     # Hello, world!
+docker run -i --rm affidavit lang/notary.lang.af examples/fizzbuzz.prog.af < /dev/null
 printf 27 | docker run -i --rm affidavit examples/perjury.lang.af examples/digitsum.prog.af
 # REJECTED: a sworn statement failed the kernel check. main was not run.
 ```
@@ -35,65 +35,124 @@ Without Docker (Ubuntu 24.04): install Rust (`curl https://sh.rustup.rs -sSf | s
 
 ```sh
 cargo build --release
-printf 27 | target/release/affidavit lang/ram.lang.af examples/digitsum.prog.af
+target/release/affidavit lang/notary.lang.af examples/fizzbuzz.prog.af < /dev/null
 ```
 
-The command line is `affidavit <language.lang.af> <program.prog.af>`. The files are loaded in order
-into one environment. stdin bytes go to the input tape; each word written to the output tape is
-written to stdout as one byte.
+Usage: `affidavit <language.lang.af> <program.prog.af>`. The files are loaded in order. stdin bytes
+go to the input tape. Each word written to the output tape goes to stdout as one byte. A run takes
+a few seconds, because every proof is checked again each time. That is how an affidavit works.
 
-## The three demos
+## Demos
 
-| command | what happens |
+| command | output |
 |---|---|
-| `printf 27 \| affidavit lang/ram.lang.af examples/digitsum.prog.af` | prints `9`. The language `ram` (a register machine with I/O, arithmetic and jumps) has sworn and been verified; `digitsum` is 18 instructions of it. |
-| `affidavit lang/ram.lang.af examples/hello.prog.af` | prints `Hello, world!`. |
-| `printf 27 \| affidavit examples/perjury.lang.af examples/digitsum.prog.af` | refuses to run. `perjury.lang.af` is `lang/ram.lang.af` with **one line** changed: the compiler translates subtraction into addition. The author still attached the same proof. The kernel finds the lie in the lemma `exec_agen1` and `main` never runs. |
+| `affidavit lang/notary.lang.af examples/hello.prog.af` | `Hello, world!` |
+| `affidavit lang/notary.lang.af examples/fizzbuzz.prog.af` | FizzBuzz, 1 to 100 |
+| `affidavit lang/notary.lang.af examples/primes.prog.af` | the primes up to 100 (sieve of Eratosthenes) |
+| `printf 27 \| affidavit lang/notary.lang.af examples/digitsum.prog.af` | `9` |
+| `printf stressed \| affidavit lang/notary.lang.af examples/reverse.prog.af` | `desserts` |
+| `printf 'hi\n' \| affidavit lang/notary.lang.af examples/cat.prog.af` | `hi` |
+| `printf '<brainfuck>!<input>' \| affidavit lang/notary.lang.af examples/bf.prog.af` | a Brainfuck interpreter written in Notary |
+| `printf 27 \| affidavit examples/perjury.lang.af examples/digitsum.prog.af` | **REJECTED** |
 
-`affidavit verify lang/ram.lang.af examples/digitsum.prog.af` lists each reserved word with ✓/✗ and the theorems that were checked.
+`perjury.lang.af` is `notary.lang.af` with **one word** changed: its compiler translates
+subtraction into addition. The author still attached the same affidavit. The kernel finds the lie
+in the lemma `exec_op`, and `main` never runs.
+
+Hello World in Brainfuck, run by a Brainfuck interpreter written in Notary, compiled by a compiler
+proven correct, on a machine the kernel models instruction by instruction:
+
+```sh
+printf '++++++++[>++++[>++>+++>+++>+<<<<-]>+>+>->>+[<]<-]>>.>---.+++++++..+++.>>.<-.<.+++.------.--------.>>+.>++.!' \
+  | affidavit lang/notary.lang.af examples/bf.prog.af
+```
+
+`affidavit verify lang/notary.lang.af examples/hello.prog.af` lists the six reserved words with
+✓/✗ and every theorem that was checked.
+
+## Notary
+
+A program is a list of statements, numbered from 0. Jumps go to statement numbers.
+
+| statement | meaning |
+|---|---|
+| `(sset v e)` | variable v := e |
+| `(sstore a e)` | variable number a := e (arrays) |
+| `(sjz e l)` | if e = 0 go to statement l |
+| `(sjmp l)` | go to statement l |
+| `(sgetc v)` | v := next input byte (0 at the end) |
+| `(sputc e)` | output e as a byte |
+| `(shalt)` | stop (so does running off the end) |
+
+Expressions: `(enum n)`, `(evar v)`, `(eload e)` (the variable numbered e), and
+`(ebin op e1 e2)` with `oadd`, `osub` (stops at 0), `omul`, `odiv`, `omod` (dividing by 0 gives 0,
+and the remainder is the dividend).
+
+```lisp
+(def main Pg
+  (pcons (sgetc 0)                  ; 0: c := next byte
+  (pcons (sjz (evar 0) 4)           ; 1: stop at the end
+  (pcons (sputc (evar 0))           ; 2: print c
+  (pcons (sjmp 0)                   ; 3
+  (pcons shalt pnil))))))           ; 4
+```
+
+A program file may also contain helper definitions. `bf.prog.af` defines `neq`, `code` and `cell`
+and uses them like macros.
+
+The compiler turns each statement into a variable-length block of RISC instructions. Expressions
+are evaluated in temporary registers, variables live in memory, and jump targets go through an
+address table computed in a second pass.
 
 ## The six reserved words
 
-The runner refuses to execute unless the environment defines all of these, with these types:
+The runner refuses to run unless the loaded files define all six, with exactly these types:
 
-| word | what it must be |
+| word | type |
 |---|---|
-| `main` | a program of your language (a value of its syntax type) |
-| `spec` | the meaning of your language |
-| `compiler` | a function from your syntax to `RProg`, the fixed RISC machine. You may not invent your own target. |
-| `embed` | a translation from the fixed 2-counter Minsky machine `CP` into your language |
-| `satisfaction` | a proof of `Sat Src compiler spec`: for all fuel, programs and states, running the compiled code on RISC equals `spec`. |
-| `complete` | a proof of `Complete Prg embed spec cost`: every Minsky step is faithfully reproduced by your language. |
+| `main` | `Src` (your syntax: the domain of `compiler`) |
+| `spec` | `Nat → Src → List → Obs`: fuel, program, input ↦ output tape and halted flag |
+| `compiler` | `Src → RProg` (the fixed RISC machine; you cannot pick your own target) |
+| `embed` | `CP → Src` (the fixed Minsky machine) |
+| `satisfaction` | `Sat Src compiler spec steps`, for a `steps` of your choice |
+| `complete` | `Complete Src embed spec fuel`, for a `fuel` of your choice |
 
-You never write the propositions yourself. `Sat` and `Complete` are fixed by the framework
-(`lang/risc.lang`, `lang/risc_bridge.lang`) and the runner compares them to your types by
-definitional equality, not by string matching. You supply only proofs, and a proof is a plain
-term built from `refl`, equality elimination and the recursors of inductive types. There are no
-tactics and no function extensionality. Your files may not declare an `axiom` and may not redefine
-anything that already exists, so a perjurer can neither assume the statement nor rewrite `Sat`.
+You never write the propositions yourself. They are fixed by the framework and compared with your
+types up to definitional equality:
+
+- **`Sat`** (`lang/machine.lang`): for all `n`, programs `p` and inputs, running the compiled code
+  for `steps n p input` RISC steps gives the same output tape and halted flag as `spec n p input`,
+  and `n ≤ steps n p input`. The progress condition makes this meaningful for what the runner
+  actually does. When the machine halts, the source halts with the same output. When it does not
+  halt, everything printed so far is a prefix of what the source prints.
+- **`Complete`** (`lang/minsky.lang`): for every two-counter Minsky machine program (with an
+  instruction that prints counter A) and every `n`, your `embed` of it, run on your `spec`,
+  prints the same numbers and halts at the same point as the Minsky machine after `n` steps.
+
+The rules:
+
+- A proof is a plain term (`refl`, equality elimination, the recursors of inductive types). There
+  are no tactics, and your files may not declare `axiom`s.
+- Nothing may be redefined, so you cannot replace `Sat`, `run` or the machine's instruction set.
+- `spec` must not depend on the machine: the runner walks every definition `spec` can reach
+  and rejects it if it touches `RI`, `RState`, `run`, `compiler`, …. (You could still write
+  a RISC interpreter of your own under another name and call that your meaning. That is allowed.
+  The proof then shows the compiled code does what that interpreter says, which remains true.)
 
 ## What is trusted
 
-1. The RISC register machine (`src/reg`, 13 instructions).
-2. The proof kernel (`src/kernel`): a fragment of CIC with inductive types, recursors,
-   `Eq`/`J`, universe checks and strict positivity.
+1. The RISC machine (`src/reg`, 14 instructions). It is modelled instruction by instruction in
+   `lang/machine.lang`. If a value would exceed 2^63, the VM stops with an error instead of
+   leaving the model.
+2. The proof kernel (`src/kernel`), a small fragment of the Calculus of Inductive Constructions.
 
-Everything else (languages, meanings, compilers, proofs) is user-written and machine-checked.
-
-## Honest limitations
-
-- The kernel models registers as unbounded naturals; the VM uses 64-bit words. Programs that
-  exceed 2^63 leave the verified model.
-- Output bytes are the low 8 bits of each output word.
-- Loading `lang/ram.lang.af` takes several seconds, because every proof is re-checked on every run.
-  That is how an affidavit works.
+Everything else (Notary, its meaning, its compiler and both proofs) is user code and is checked.
 
 ## Files
 
-- `lang/ram.lang.af`: the language used by the demos (syntax, meaning, compiler, `satisfaction`, `embed`, `complete`)
-- `examples/`: `digitsum.prog.af`, `hello.prog.af`, `perjury.lang.af`
-- `lang/risc.lang`, `lang/risc_bridge.lang`: the framework: RISC inside the kernel, `Sat`, `Complete`, Minsky `CP`
-- other `lang/*.lang`: earlier languages built on the same kernel (a calculator with a verified compiler,
-  an imperative language with `while`, Brainfuck, a counter machine)
-- `README.md`, `DESIGN.md`, `PROOF.md`, `BOOTSTRAP.md`, `DECISIONS.md`: design notes (in Japanese)
-- `cargo test`: 67 tests, including ones that check that `perjury.lang.af`, an `axiom` and a redefinition of `Sat` are rejected
+- `lang/notary.lang.af`: the language (syntax, `spec`, `compiler`, `satisfaction`, `embed`, `complete`)
+- `examples/*.prog.af`: programs; `examples/perjury.lang.af`: the lie
+- `lang/std.lang`, `lang/machine.lang`, `lang/machine_lemmas.lang`, `lang/minsky.lang`: the framework
+- `src/`: kernel, S-expression loader, contract checker, RISC VM, runner
+- `tests/affidavit.rs`: every demo, the rejections (perjury, `axiom`, redefinition, a machine-dependent
+  `spec`), and a check that the kernel's own evaluation of `spec` agrees with the VM

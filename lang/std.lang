@@ -68,6 +68,8 @@
 
 ; 観測: 出力テープ(新しい順)と停止フラグ。言語の意味(spec)はこれを返す。
 (inductive Obs 0 (obs (out List) (halted Bool)))
+(def oOut (-> Obs List) (lambda (x Obs) (Obs_rec (lambda (_ Obs) List) (lambda ((o List) (h Bool)) o) x)))
+(def oHalted (-> Obs Bool) (lambda (x Obs) (Obs_rec (lambda (_ Obs) Bool) (lambda ((o List) (h Bool)) h) x)))
 
 ; 論理積
 (def and (-> Bool (-> Bool Bool))
