@@ -258,6 +258,8 @@ fn tasks_are_solved_for_every_input() {
     let echo = include_str!("../tasks/echo.task.af");
     solve(echo, NOTARY, include_str!("../tasks/echo.notary.af")).expect("echo");
     solve(include_str!("../tasks/sum.task.af"), NOTARY, include_str!("../tasks/sum.notary.af")).expect("sum");
+    // 同じ課題を別の言語で
+    solve(echo, CODICIL, include_str!("../tasks/echo.codicil.af")).expect("echo in Codicil");
 }
 
 /// ★ テストケースのハック: 短い入力なら echo と同じ出力。だが全入力についての宣誓は通らない。

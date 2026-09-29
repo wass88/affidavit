@@ -34,6 +34,7 @@ verify: build
 task: build
     {{bin}} task tasks/echo.task.af lang/notary tasks/echo.notary.af
     {{bin}} task tasks/sum.task.af lang/notary tasks/sum.notary.af
+    {{bin}} task tasks/echo.task.af lang/codicil tasks/echo.codicil.af
     -{{bin}} task tasks/echo.task.af lang/notary tasks/echo_hack.notary.af
 
 docker:
