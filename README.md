@@ -4,7 +4,7 @@
 
 Affidavit は「証明済みの言語を一つ提供する」処理系ではない。作者が自分の言語を持ち込み、構文・意味・固定 RISC へのコンパイラ・コンパイラ正当性・固定 Minsky 機械の埋め込みを提出し、カーネル検査を通してから `main` を実行する枠組みである。
 
-同梱の **Notary** は、変数、配列、四則演算、`goto`、バイト I/O を持つ言語である。`lang/notary.lang.af` は 1,771 行、カーネル検査される等式定理 47 本から成る。式を一時レジスタで評価し、文を可変長 RISC ブロックへ展開し、番地表でジャンプ先を解決するコンパイラを、機械から独立な意味論に対して証明する。
+同梱の **Notary** は、変数、配列、四則演算、`goto`、バイト I/O を持つ言語である。仕様 `lang/notary.spec.af`(構文と意味)は 98 行、実装 `lang/notary.impl.af`(コンパイラ・Minsky の翻訳・証明)は 1,681 行で、カーネル検査される等式定理 47 本を含む。式を一時レジスタで評価し、文を可変長 RISC ブロックへ展開し、番地表でジャンプ先を解決するコンパイラを、機械から独立な意味論に対して証明する。
 
 応募向けの英語説明は [remarks.markdown](remarks.markdown)。この README は実装・証明を追う開発者向けである。
 
@@ -12,8 +12,8 @@ Affidavit は「証明済みの言語を一つ提供する」処理系ではな�
 
 多くのエソランはプログラムを書きにくくする。Affidavit は「プログラムを書く資格」を得にくくする。
 
-- **書くための言語は、証明するまで存在しない。** Affidavit のプログラムは「言語」と「プログラム」の2ファイルで、難しいのは前者である。
-- **書類こそが本体。** 2桁の和を出すプログラムは Notary で8文。その8文を動かす資格を得るのに、1,771 行の証明と定理 47 本が要る。読めないのはプログラムではなく、書く前に提出する宣誓書のほうである。
+- **書くための言語は、証明するまで存在しない。** 実行には「言語の仕様」「言語の実装」「プログラム」の3ファイルが要り、難しいのは前の2つである。
+- **書類こそが本体。** 2桁の和を出すプログラムは Notary で8文。その8文を動かす資格を得るのに、98 行の仕様と 1,681 行の実装・証明(定理 47 本)が要る。読めないのはプログラムではなく、書く前に提出する宣誓書のほうである。
 - **嘘は毎回見抜かれる。** コンパイラの1語だけを変え(引き算を足し算に)、証明はそのまま添えると、カーネルが偽りを見つけて何も動かさない。強制実行も警告止まりもない。
 - **裁判官は選べない。** 機械・命題・チューリング完全性の基準は枠組みが固定する。公理も再定義も、意味から機械を覗き見ることも許されない。
 - **それでも実用言語として動く。** Notary で FizzBuzz、エラトステネスの篩、配列を使った文字列反転、Brainfuck インタプリタが書ける。Brainfuck の Hello World が、コンパイラの正しさを証明済みの言語で書かれたインタプリタ上で、カーネルが命令単位でモデル化した機械の上で動く。
@@ -27,22 +27,22 @@ Ubuntu 24.04 では current stable Rust を導入してから実行する。
 cargo build --release
 B=target/release/affidavit
 
-$B lang/notary.lang.af examples/hello.prog.af < /dev/null
-$B lang/notary.lang.af examples/fizzbuzz.prog.af < /dev/null
-printf '27' | $B lang/notary.lang.af examples/digitsum.prog.af
-printf 'stressed' | $B lang/notary.lang.af examples/reverse.prog.af
-printf 'notarized\n' | $B lang/notary.lang.af examples/cat.prog.af
-printf '27' | $B examples/perjury.lang.af examples/digitsum.prog.af  # REJECTED
+$B lang/notary.spec.af lang/notary.impl.af examples/hello.prog.af < /dev/null
+$B lang/notary.spec.af lang/notary.impl.af examples/fizzbuzz.prog.af < /dev/null
+printf '27' | $B lang/notary.spec.af lang/notary.impl.af examples/digitsum.prog.af
+printf 'stressed' | $B lang/notary.spec.af lang/notary.impl.af examples/reverse.prog.af
+printf 'notarized\n' | $B lang/notary.spec.af lang/notary.impl.af examples/cat.prog.af
+printf '27' | $B lang/notary.spec.af examples/perjury.impl.af examples/digitsum.prog.af  # REJECTED
 
-$B verify lang/notary.lang.af examples/hello.prog.af
+$B verify lang/notary.spec.af lang/notary.impl.af examples/hello.prog.af
 ```
 
 Docker では、Dockerfile の entrypoint はすでに `affidavit` である。
 
 ```sh
 docker build -t affidavit .
-docker run -i --rm affidavit lang/notary.lang.af examples/hello.prog.af < /dev/null
-printf '27' | docker run -i --rm affidavit lang/notary.lang.af examples/digitsum.prog.af
+docker run -i --rm affidavit lang/notary.spec.af lang/notary.impl.af examples/hello.prog.af < /dev/null
+printf '27' | docker run -i --rm affidavit lang/notary.spec.af lang/notary.impl.af examples/digitsum.prog.af
 ```
 
 `just demo` は成功例と偽証拒否を、`just test` は `cargo test --release` を、`just zip` は匿名性検査後に `entry.zip` を作る。
@@ -55,8 +55,8 @@ stdin は `RIn` の入力テープに byte (`0..255`) として渡る。カー�
 
 | 語 | 要件 |
 |---|---|
-| `main` | `Src`。従って `compiler` の定義域と必ず同じ |
-| `spec` | `Nat → Src → List → Obs`。fuel、プログラム、入力から出力テープと停止フラグを返す |
+| `main` | `Src`。従って `compiler` の定義域と必ず同じ。`Src`(構文)は仕様ファイルで定義する |
+| `spec` | `Nat → Src → List → Obs`。fuel、プログラム、入力から出力テープと停止フラグを返す。仕様ファイルで定義する |
 | `compiler` | `Src → RProg`。ターゲットはフレームワーク固定 |
 | `embed` | `CP → Src`。基準 Minsky プログラムを自言語へ写す |
 | `satisfaction` | 型の頭と4引数が `Sat Src compiler spec steps` に厳密一致 |
@@ -83,9 +83,16 @@ Sat Src comp sp steps :=
 
 後者により、VM が時刻 `T` まで停止しない場合でも、`n = T` を選べば source 側の対応観測は少なくとも `T` 回の target 実行後のものになる。RISC は出力を追記するだけなので、VM が stdout に出した有限列は、その source 観測を時系列順に直したものの接頭辞である。VM が停止した場合は、対応する source 観測も同じ出力・停止フラグになる。
 
-### `spec` の独立性検査
+### 仕様と実装を分けて読み込む
 
-`spec` を「`compiler` の出力を RISC で走らせたもの」と定義すると、`satisfaction` は「機械は機械のとおりに動く」という何も約束しない式になってしまう。そこで契約検査は `spec` の型・本体から δ 閉包を辿り、到達する定義、帰納型、構成子、再帰子を収集する。その中に `machine.lang` または `machine_lemmas.lang` が導入した名前、あるいは `compiler` があれば拒否する。意味は機械を見ずに自分の言葉で書くしかなく、その意味と機械の動きが一致することを示して初めて宣誓が中身を持つ。
+言語の仕様(構文と意味)と実装(コンパイラと証明)は別物なので、別ファイルに書き、別の環境で読み込む(`src/meta/loader.rs`)。
+
+1. prelude + `std.lang`
+2. 仕様ファイル `*.spec.af` — この時点で RISC 機械もコンパイラも存在しない
+3. `machine.lang` / `machine_lemmas.lang` / `minsky.lang`(再定義禁止で読むので、仕様が機械の名前を先取りしていれば失敗する)
+4. 実装ファイル `*.impl.af` とプログラムファイル
+
+したがって意味は機械を参照しようがない。仮に `spec` を「`compiler` の出力を RISC で走らせたもの」と書こうとしても、仕様ファイルの時点ではそれらの名前が存在しない。契約検査は、`spec` と構文型 `Src` が仕様ファイルで定義されていることを確かめる。意味と機械の動きが一致することを実装側で示して、初めて宣誓が中身を持つ。
 
 ### `Complete`: 固定 Minsky 機械の観測を再現する
 
@@ -173,10 +180,12 @@ lang/std.lang            Bool、Nat 算術、関数メモリ、Obs など機械�
 lang/machine.lang        RISC の kernel model と Sat
 lang/machine_lemmas.lang RISC 実行の補題群
 lang/minsky.lang         cout 付き2カウンタ Minsky と Complete
-lang/notary.lang.af      Notary と satisfaction / complete の証明
+lang/notary.spec.af      Notary の仕様(構文と意味)
+lang/notary.impl.af      Notary の実装(コンパイラ・翻訳・satisfaction / complete の証明)
 examples/*.prog.af       Notary の実プログラム
-examples/perjury.lang.af 1語を誤コンパイルした拒否例
-src/contract.rs          6予約語と spec δ閉包の検査
+examples/perjury.impl.af 仕様は正しいまま、実装の1語だけを誤コンパイルにした拒否例
+src/meta/loader.rs       仕様 → 機械 → 実装の段階読み込み
+src/contract.rs          6予約語の検査
 src/sexp.rs              S式ローダ、axiom・再定義拒否
 src/kernel/              証明カーネル
 src/reg/                 実機 RISC VM

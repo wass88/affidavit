@@ -84,7 +84,7 @@
   .stat { flex: 1; padding: 16px 18px; border-right: 1px solid var(--rule); }
   .stat:last-child { border-right: 0; }
   .stat b { display: block; font-size: 30px; line-height: 1.1; font-weight: 600; }
-  .stat span { font-family: var(--mono); font-size: 12px; letter-spacing: .06em; color: var(--muted); text-transform: uppercase; }
+  .stat span { display: block; line-height: 1.4; margin-top: 4px; font-family: var(--mono); font-size: 12px; letter-spacing: .06em; color: var(--muted); text-transform: uppercase; }
   footer { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--rule); font-size: 15px; color: var(--muted); }
   @media (max-width: 760px) {
     body { background: var(--paper); font-size: 17px; }
@@ -113,7 +113,7 @@
 <p>Affidavit ships without a language to write programs in. You bring your own, and you file an affidavit about it. The runner accepts a program only when the loaded files contain all six of these:</p>
 <ol class="oath">
   <li>the <b>syntax</b> of your language, as an inductive type (<code>Src</code>);</li>
-  <li>its <b>meaning</b>, an interpreter that may not mention the machine (<code>spec</code>);</li>
+  <li>its <b>meaning</b>, an interpreter written before the machine even exists (<code>spec</code>);</li>
   <li>a <b>compiler</b> into a fixed RISC machine you do not get to choose (<code>compiler</code>);</li>
   <li>a <b>proof</b> that the compiled code behaves exactly as the meaning says, for every program, input and step count (<code>satisfaction</code>);</li>
   <li>a <b>translation</b> of an arbitrary Minsky machine into your language (<code>embed</code>);</li>
@@ -124,8 +124,8 @@
 <h2><span class="n">§2</span>Why it is an esoteric language</h2>
 <p>Most esolangs make programs hard to write. Affidavit makes the <em>right to write programs</em> hard to earn.</p>
 <ol class="oath">
-  <li><b>The language you program in does not exist until you prove it.</b> Every program comes in two files, the language and the program, and the first one is the hard one.</li>
-  <li><b>The paperwork is the program.</b> Printing the sum of two digits takes 8 statements. The right to run those 8 statements takes 1,771 lines of proof. What is unreadable here is not your program. It is the affidavit you file before you may write one.</li>
+  <li><b>The language you program in does not exist until you prove it.</b> Every run takes three files: your language's specification, its implementation, and the program. The first two are the hard part.</li>
+  <li><b>The paperwork is the program.</b> Printing the sum of two digits takes 8 statements. The right to run those 8 statements takes a 98-line specification and 1,681 lines of implementation and proof. What is unreadable here is not your program. It is the affidavit you file before you may write one.</li>
   <li><b>Lying is caught every time.</b> Change one word of the compiler, keep every proof, and nothing runs. There is no <code>--force</code>.</li>
   <li><b>You cannot pick your own judge.</b> The machine, the propositions and the benchmark for Turing completeness are fixed. No axioms, no redefinitions.</li>
   <li><b>It is still a real language.</b> FizzBuzz, a prime sieve, arrays, and a Brainfuck interpreter all run.</li>
@@ -143,7 +143,7 @@
     <p>A copy of Notary whose compiler differs by one word, turning subtraction into addition, files the same affidavit. The kernel finds the lie.</p>
   </div>
 </div>
-<pre><code><span class="p">$</span> affidavit verify lang/notary.lang.af examples/hello.prog.af
+<pre><code><span class="p">$</span> affidavit verify lang/notary.spec.af lang/notary.impl.af examples/hello.prog.af
 <span class="ok">✓</span> loaded: the kernel type-checked every definition (every proof in these files is valid)
 reserved words:
   <span class="ok">✓</span> main         the program, written in your language
@@ -154,15 +154,16 @@ reserved words:
   <span class="ok">✓</span> complete     proof of Complete Src embed spec _
   -> may run
 
-<span class="p">$</span> printf 27 | affidavit examples/perjury.lang.af examples/digitsum.prog.af
+<span class="p">$</span> printf 27 | affidavit lang/notary.spec.af examples/perjury.impl.af examples/digitsum.prog.af
 <span class="no">REJECTED: a sworn statement failed the kernel check. main was not run.</span>
-examples/perjury.lang.af: def `exec_op`: type mismatch …</code></pre>
+examples/perjury.impl.af: def `exec_op`: type mismatch …</code></pre>
 <p>Every other demo shows what Affidavit lets you do. The perjury shows what it will never let you do, and that refusal is the heart of the language.</p>
 
 <h2><span class="n">§4</span>Notary, the bundled language</h2>
 <p>Notary is a small but real language: variables, arrays, arithmetic, <code>goto</code> and byte I/O. Its compiler does real work. It expands each statement into a variable-length block of RISC instructions, evaluates expressions in temporary registers, and resolves jump targets through an address table computed in a second pass. All of that is proven.</p>
 <div class="stats">
-  <div class="stat"><b>1,771</b><span>lines of affidavit</span></div>
+  <div class="stat"><b>98</b><span>lines of specification</span></div>
+  <div class="stat"><b>1,681</b><span>lines of implementation</span></div>
   <div class="stat"><b>47</b><span>checked theorems</span></div>
   <div class="stat"><b>14</b><span>RISC instructions</span></div>
   <div class="stat"><b>0</b><span>axioms</span></div>
@@ -176,7 +177,7 @@ examples/perjury.lang.af: def `exec_op`: type mismatch …</code></pre>
   (pcons shalt pnil))))))           <span class="c">; 4</span></code></pre>
 <p>The examples include FizzBuzz, a sieve of Eratosthenes, string reversal with arrays, and a Brainfuck interpreter written in Notary. That last one runs Hello World in Brainfuck, on an interpreter compiled by a compiler proven correct, on a machine the kernel models instruction by instruction:</p>
 <pre><code><span class="p">$</span> printf '++++++++[>++++[>++>+++>+++>+&lt;&lt;&lt;&lt;-]>+>+>->>+[&lt;]&lt;-]>>.>---.+++++++..+++.>>.&lt;-.&lt;.+++.------.--------.>>+.>++.!' \
-    | affidavit lang/notary.lang.af examples/bf.prog.af
+    | affidavit lang/notary.spec.af lang/notary.impl.af examples/bf.prog.af
 Hello World!</code></pre>
 
 <h2><span class="n">§5</span>What exactly is sworn</h2>
@@ -190,8 +191,8 @@ Hello World!</code></pre>
 <h3>Completeness: every Minsky machine, every step</h3>
 <div class="formula">∀ p n.  spec (cfuel p n) (embed p) nil  =  cobs (crun n p cinit)</div>
 <p>For every two-counter Minsky machine program (extended with an instruction that prints counter A) and every number of steps from the all-zero state, your translation, run under your meaning, prints the same numbers and halts at the same point.</p>
-<h3>Your meaning may not look at the machine</h3>
-<p>If <code>spec</code> were defined as “compile the program and run the machine code”, the satisfaction proof would say “the machine does what the machine does”, and promise nothing. So the runner follows every definition <code>spec</code> depends on and rejects it if any of them is the RISC machine or the compiler. You have to say what your language means in your own words. Only then is proving that the machine agrees worth anything.</p>
+<h3>The specification comes before the machine</h3>
+<p>A language is its specification: the syntax, and what it means. Its implementation is a different thing. Affidavit keeps them apart by construction. The specification file is loaded into a world where the RISC machine and the compiler do not exist yet, so its meaning cannot mention them. Only afterwards come the machine, the compiler, and the proofs that the compiler honours the specification. Had the meaning been “whatever the compiled code does”, the proof would say that the machine does what the machine does, and promise nothing.</p>
 
 <h2><span class="n">§6</span>What you must trust</h2>
 <table>

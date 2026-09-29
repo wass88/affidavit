@@ -9,27 +9,33 @@ use affidavit::kernel::env::Env;
 use affidavit::kernel::nterm::{napp, nconst, NTerm};
 use affidavit::kernel::reduce::normalize;
 use affidavit::kernel::term::{show, spine, Term};
-use affidavit::meta::loader::load_framework;
+use affidavit::meta::loader::load_language;
 use affidavit::reflect::{nat_to_u64, reflect_rprog};
 use affidavit::reg::{Halt, Vm};
-use affidavit::sexp::load_user_str;
 use std::collections::HashSet;
 
-const NOTARY: &str = include_str!("../lang/notary.lang.af");
+const SPEC: &str = include_str!("../lang/notary.spec.af");
+const IMPL: &str = include_str!("../lang/notary.impl.af");
 
-fn env_with(files: &[&str]) -> (Env, HashSet<String>) {
-    let fw = load_framework().expect("framework");
-    let mut env = fw.env;
-    for f in files {
-        load_user_str(&mut env, f).expect("user file must load");
+/// 仕様 → 機械 → 残りのファイル の順にロードする。
+fn env_with(spec: &str, rest: &[&str]) -> (Env, HashSet<String>) {
+    let rest: Vec<(&str, &str)> = rest.iter().map(|s| ("file", *s)).collect();
+    let l = load_language(("spec", spec), &rest).expect("files must load");
+    (l.env, l.spec_names)
+}
+
+fn load_err(spec: &str, rest: &[&str]) -> String {
+    let rest: Vec<(&str, &str)> = rest.iter().map(|s| ("file", *s)).collect();
+    match load_language(("spec", spec), &rest) {
+        Ok(_) => panic!("must be rejected"),
+        Err(e) => e,
     }
-    (env, fw.machine_names)
 }
 
 /// (compiler main) を実機 VM で走らせ、出力バイトを返す。
 fn run(prog: &str, input: &[u8]) -> String {
-    let (env, machine) = env_with(&[NOTARY, prog]);
-    let items = check_contract(&env, &machine);
+    let (env, spec_names) = env_with(SPEC, &[IMPL, prog]);
+    let items = check_contract(&env, &spec_names);
     for it in &items {
         assert!(it.ok, "contract `{}` failed: {}", it.name, it.why);
     }
@@ -42,8 +48,8 @@ fn run(prog: &str, input: &[u8]) -> String {
 
 #[test]
 fn notary_satisfies_all_six_contracts() {
-    let (env, machine) = env_with(&[NOTARY, include_str!("../examples/hello.prog.af")]);
-    for it in check_contract(&env, &machine) {
+    let (env, spec_names) = env_with(SPEC, &[IMPL, include_str!("../examples/hello.prog.af")]);
+    for it in check_contract(&env, &spec_names) {
         assert!(it.ok, "`{}`: {}", it.name, it.why);
     }
 }
@@ -96,47 +102,58 @@ fn brainfuck_interpreter() {
     assert_eq!(run(include_str!("../examples/bf.prog.af"), b",[.,]!echo"), "echo");
 }
 
-/// ★ 偽証: コンパイラが引き算を足し算へ翻訳する。宣誓は同じでも、カーネルが拒否する。
+/// ★ 偽証: 仕様は正しいまま、実装のコンパイラだけが引き算を足し算へ翻訳する。宣誓は同じでも、カーネルが拒否する。
 #[test]
 fn perjury_is_rejected() {
-    let mut env = load_framework().unwrap().env;
-    let err = load_user_str(&mut env, include_str!("../examples/perjury.lang.af"))
-        .expect_err("perjury must be rejected");
+    let err = load_err(SPEC, &[include_str!("../examples/perjury.impl.af")]);
     assert!(err.contains("exec_op"), "{err}");
 }
 
 /// ★ 抜け道 1: 証明の代わりに公理を置く。
 #[test]
 fn axioms_are_rejected() {
-    let mut env = load_framework().unwrap().env;
-    let err = load_user_str(&mut env, "(axiom lie (Eq Nat O (S O)))").expect_err("axiom");
+    let err = load_err(SPEC, &["(axiom lie (Eq Nat O (S O)))"]);
+    assert!(err.contains("axiom `lie`"), "{err}");
+    let err = load_err("(axiom lie (Eq Nat O (S O)))", &[]);
     assert!(err.contains("axiom `lie`"), "{err}");
 }
 
 /// ★ 抜け道 2: 正準命題や機械を定義し直す。
 #[test]
 fn redefinitions_are_rejected() {
-    for src in ["(def Sat Nat O)", "(def run Nat O)", "(inductive RI 0 (RNop))", "(inductive Fresh 0 (RHlt))"] {
-        let mut env = load_framework().unwrap().env;
-        let err = load_user_str(&mut env, src).expect_err(src);
+    // 実装ファイルで機械・命題・仕様を定義し直す
+    for src in ["(def Sat Nat O)", "(def run Nat O)", "(inductive RI 0 (RNop))", "(inductive Fresh 0 (RHlt))", "(def spec Nat O)"] {
+        let err = load_err(SPEC, &[src]);
         assert!(err.contains("already defined"), "{src}: {err}");
     }
+    // 仕様ファイルで機械の名前を先取りする(機械の読み込みが失敗する)
+    let err = load_err("(def run Nat O)", &[]);
+    assert!(err.contains("already defined") && err.contains("machine"), "{err}");
 }
 
 /// ★ 抜け道 3: 言語の意味を「コンパイル結果を RISC で走らせたもの」と定義する。
-///   spec の δ 閉包が機械層に触れるので契約違反。
+///   仕様ファイルは機械より前に読み込まれるので、機械の名前はまだ存在せず、読み込みが失敗する。
 #[test]
-fn spec_that_mentions_the_machine_is_rejected() {
-    let src = "
+fn spec_cannot_mention_the_machine() {
+    let spec = "
       (inductive Cheat 0 (cheat))
-      (def compiler (-> Cheat RProg) (lambda (p Cheat) (rcons RHlt rnil)))
       (def spec (-> Nat (-> Cheat (-> List Obs)))
-        (lambda ((n Nat) (p Cheat) (inp List)) (robs (run n (compiler p) (rinit_in inp)))))";
-    let (env, machine) = env_with(&[src]);
-    let items = check_contract(&env, &machine);
+        (lambda ((n Nat) (p Cheat) (inp List)) (robs (run n (rcons RHlt rnil) (rinit_in inp)))))";
+    let err = load_err(spec, &[]);
+    assert!(err.contains("robs") || err.contains("run") || err.contains("RHlt"), "{err}");
+}
+
+/// ★ 抜け道 4: spec を仕様ファイルではなく実装ファイルに書く。契約違反。
+#[test]
+fn spec_outside_the_specification_is_rejected() {
+    let impl_src = "
+      (def compiler (-> Pg RProg) (lambda (p Pg) (rcons RHlt rnil)))";
+    let spec_file = SPEC.replace("(def spec ", "(def spec_orig ");
+    let (env, spec_names) = env_with(&spec_file, &[impl_src,
+        "(def spec (-> Nat (-> Pg (-> List Obs))) (lambda ((n Nat) (p Pg) (inp List)) (robs (run n (compiler p) (rinit_in inp)))))"]);
+    let items = check_contract(&env, &spec_names);
     let spec = items.iter().find(|i| i.name == "spec").unwrap();
-    assert!(!spec.ok);
-    assert!(spec.why.contains("depends on the machine"), "{}", spec.why);
+    assert!(!spec.ok && spec.why.contains("specification file"), "{}", spec.why);
 }
 
 fn nat(n: u64) -> NTerm {
@@ -164,7 +181,7 @@ fn list_value(env: &Env, t: &Term) -> Vec<u64> {
 /// ★ カーネルで直接評価した意味(spec)と、実機 VM の実行が一致する。
 #[test]
 fn spec_agrees_with_the_machine() {
-    let (env, _) = env_with(&[NOTARY, include_str!("../examples/digitsum.prog.af")]);
+    let (env, _) = env_with(SPEC, &[IMPL, include_str!("../examples/digitsum.prog.af")]);
     // spec 8 main "27" = obs [10, 57] true(出力テープは新しい順)
     let spec = napp(napp(napp(nconst("spec"), nat(8)), nconst("main")), list(&[50, 55]));
     let out = list_value(&env, &napp(nconst("oOut"), spec.clone()).lower());

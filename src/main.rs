@@ -1,13 +1,15 @@
 //! affidavit CLI。
 //!
-//!   affidavit <language.lang.af> <program.prog.af>   契約を検査し、(compiler main) を VM で実行
-//!   affidavit verify <files...>                       契約を検査して報告(実行しない)
+//!   affidavit <lang.spec.af> <lang.impl.af> <program.prog.af>   契約を検査し、(compiler main) を VM で実行
+//!   affidavit verify <lang.spec.af> <files...>                  契約を検査して報告(実行しない)
+//!
+//! 1 つ目のファイルは仕様(構文と意味)で、RISC 機械より前に読み込まれる。
 
 use affidavit::contract::{check_contract, Item};
 use affidavit::kernel::env::Env;
 use affidavit::kernel::nterm::{napp, nconst};
 use affidavit::kernel::reduce::normalize;
-use affidavit::meta::loader::load_framework;
+use affidavit::meta::loader::load_language;
 use affidavit::reflect::reflect_rprog;
 use affidavit::reg::{Halt, Vm};
 use std::collections::HashSet;
@@ -32,32 +34,37 @@ fn main() -> ExitCode {
 fn help() {
     println!("affidavit — no program runs until its language has sworn, and been checked.");
     println!();
-    println!("  affidavit <language.lang.af> <program.prog.af>");
-    println!("      type-check every definition, check the six reserved words, then run");
-    println!("      (compiler main) on the RISC machine. stdin bytes -> input tape,");
-    println!("      output tape -> stdout (low 8 bits of each word).");
-    println!("      e.g. affidavit lang/notary.lang.af examples/hello.prog.af");
+    println!("  affidavit <lang.spec.af> <lang.impl.af> <program.prog.af>");
+    println!("      the first file is the specification (syntax and meaning); it is loaded");
+    println!("      before the RISC machine exists. Then the machine, the implementation");
+    println!("      (compiler and proofs) and the program. Every definition is type-checked,");
+    println!("      the six reserved words are checked, and (compiler main) runs on the machine.");
+    println!("      stdin bytes -> input tape, output tape -> stdout (low 8 bits of each word).");
+    println!("      e.g. affidavit lang/notary.spec.af lang/notary.impl.af examples/hello.prog.af");
     println!();
-    println!("  affidavit verify <files...>");
+    println!("  affidavit verify <lang.spec.af> <files...>");
     println!("      check the files and report each reserved word.");
 }
 
-/// 枠組み + ユーザーファイルをロードする(失敗 = 宣誓がカーネル検査を通らない)。
+/// 仕様 → 機械 → 実装・プログラムの順にロードする(失敗 = 宣誓がカーネル検査を通らない)。
+/// 返り値: 環境、仕様ファイルが定義した名前、ユーザーファイルが定義した名前。
 fn load(files: &[String]) -> Result<(Env, HashSet<String>, HashSet<String>), String> {
-    let fw = load_framework()?;
-    let mut env = fw.env;
-    let base: HashSet<String> = env.decls.keys().cloned().collect();
+    let mut srcs = Vec::new();
     for f in files {
-        let src = std::fs::read_to_string(f).map_err(|e| format!("read {}: {}", f, e))?;
-        affidavit::sexp::load_user_str(&mut env, &src).map_err(|e| format!("{}: {}", f, e))?;
+        srcs.push(std::fs::read_to_string(f).map_err(|e| format!("read {}: {}", f, e))?);
     }
-    Ok((env, fw.machine_names, base))
+    let named: Vec<(&str, &str)> = files.iter().map(String::as_str).zip(srcs.iter().map(String::as_str)).collect();
+    let Some((spec, rest)) = named.split_first() else {
+        return Err("no files given".into());
+    };
+    let l = load_language(*spec, rest)?;
+    Ok((l.env, l.spec_names, l.user_names))
 }
 
 fn report(items: &[Item]) {
     let note = |n: &str| match n {
         "main" => "the program, written in your language",
-        "spec" => "the meaning of your language (Nat -> Src -> List -> Obs, machine-free)",
+        "spec" => "the meaning of your language (Nat -> Src -> List -> Obs), from the specification file",
         "compiler" => "your syntax -> RProg (the fixed RISC machine)",
         "embed" => "the fixed Minsky machine CP -> your language",
         "satisfaction" => "proof of Sat Src compiler spec _",
@@ -72,7 +79,7 @@ fn report(items: &[Item]) {
 }
 
 fn run(files: &[String]) -> ExitCode {
-    let (env, machine, _) = match load(files) {
+    let (env, spec_names, _) = match load(files) {
         Ok(x) => x,
         Err(e) => {
             eprintln!("REJECTED: a sworn statement failed the kernel check. main was not run.");
@@ -80,7 +87,7 @@ fn run(files: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let items = check_contract(&env, &machine);
+    let items = check_contract(&env, &spec_names);
     if items.iter().any(|it| !it.ok) {
         eprintln!("REJECTED: the reserved words are not in order. main was not run.");
         for it in items.iter().filter(|it| !it.ok) {
@@ -122,7 +129,7 @@ fn verify(files: &[String]) -> ExitCode {
         eprintln!("usage: affidavit verify <files...>");
         return ExitCode::FAILURE;
     }
-    let (env, machine, base) = match load(files) {
+    let (env, spec_names, user_names) = match load(files) {
         Ok(x) => x,
         Err(e) => {
             eprintln!("✗ REJECTED (a sworn statement failed the kernel check): {}", e);
@@ -131,14 +138,14 @@ fn verify(files: &[String]) -> ExitCode {
     };
     println!("✓ loaded: the kernel type-checked every definition (every proof in these files is valid)");
     println!("reserved words:");
-    let items = check_contract(&env, &machine);
+    let items = check_contract(&env, &spec_names);
     report(&items);
     let ok = items.iter().all(|it| it.ok);
     println!("  -> {}", if ok { "may run" } else { "may NOT run" });
     let mut thms: Vec<&String> = env
         .decls
         .keys()
-        .filter(|k| !base.contains(*k))
+        .filter(|k| user_names.contains(*k))
         .filter(|k| {
             env.type_of_const(k).is_some_and(|ty| {
                 let mut t = ty;

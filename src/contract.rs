@@ -1,17 +1,20 @@
 //! 予約語の契約(run の要件)の検査。
 //!
-//! 言語ファイル+プログラムファイルをロードした環境が、次の 6 語をこの型で持つときだけ実行できる。
+//! 仕様ファイル・実装ファイル・プログラムファイルをロードした環境が、次の 6 語をこの型で持つときだけ実行できる。
 //!
-//! | 語           | 要件                                                                  |
-//! |--------------|-----------------------------------------------------------------------|
-//! | main         | 型 = Src(compiler の定義域)                                          |
-//! | spec         | 型 = Nat → Src → List → Obs、かつ δ 閉包が機械層と compiler に触れない |
-//! | compiler     | 型 = Src → RProg                                                     |
-//! | embed        | 型 = CP → Src                                                        |
-//! | satisfaction | 型 = Sat Src compiler spec _(conv で厳密一致)                        |
-//! | complete     | 型 = Complete Src embed spec _(conv で厳密一致)                      |
+//! | 語           | 要件                                                                   |
+//! |--------------|------------------------------------------------------------------------|
+//! | main         | 型 = Src(compiler の定義域)                                           |
+//! | spec         | 型 = Nat → Src → List → Obs、仕様ファイルで定義されていること          |
+//! | compiler     | 型 = Src → RProg、Src は仕様ファイルで定義された構文であること          |
+//! | embed        | 型 = CP → Src                                                         |
+//! | satisfaction | 型 = Sat Src compiler spec _(conv で厳密一致)                         |
+//! | complete     | 型 = Complete Src embed spec _(conv で厳密一致)                       |
+//!
+//! 仕様ファイルは機械より前に読み込まれる(meta::loader)ので、spec が機械やコンパイラを
+//! 参照していないことは読み込みの順番そのものが保証する。
 
-use crate::kernel::env::{Decl, Env};
+use crate::kernel::env::Env;
 use crate::kernel::reduce::conv;
 use crate::kernel::term::{spine, Term};
 use std::collections::HashSet;
@@ -39,8 +42,8 @@ fn item(name: &'static str, r: Result<(), String>) -> Item {
     }
 }
 
-/// compiler : Src → RProg の Src。
-fn source_type(env: &Env) -> Result<Term, String> {
+/// compiler : Src → RProg の Src。Src は仕様ファイルで定義された構文でなければならない。
+fn source_type(env: &Env, spec_names: &HashSet<String>) -> Result<Term, String> {
     let ty = env.type_of_const("compiler").ok_or("`compiler` is not defined")?;
     let Term::Pi(_, dom, cod) = &ty else {
         return Err("`compiler` is not a function".into());
@@ -48,7 +51,10 @@ fn source_type(env: &Env) -> Result<Term, String> {
     if !conv(env, cod, &c("RProg")) {
         return Err("`compiler` must return RProg (the fixed RISC machine)".into());
     }
-    Ok((**dom).clone())
+    match spine(dom).0 {
+        Term::Const(ref s) if spec_names.contains(s.as_str()) => Ok((**dom).clone()),
+        _ => Err("the syntax (the domain of `compiler`) must be defined in the specification file".into()),
+    }
 }
 
 fn check_typed(env: &Env, name: &str, want: &Term) -> Result<(), String> {
@@ -75,65 +81,9 @@ fn check_canonical(env: &Env, name: &str, head: &str, a: [Term; 3]) -> Result<()
     Ok(())
 }
 
-fn consts_in(t: &Term, out: &mut Vec<String>) {
-    match t {
-        Term::Var(_) | Term::Sort(_) => {}
-        Term::Const(n) => out.push(n.to_string()),
-        Term::Pi(_, a, b) | Term::Lam(_, a, b) | Term::App(a, b, _) => {
-            consts_in(a, out);
-            consts_in(b, out);
-        }
-    }
-}
-
-/// 名前から δ・型・構成子を辿って到達できる定数全部。
-fn closure(env: &Env, start: &str) -> HashSet<String> {
-    let mut seen = HashSet::new();
-    let mut todo = vec![start.to_string()];
-    while let Some(n) = todo.pop() {
-        if !seen.insert(n.clone()) {
-            continue;
-        }
-        let mut next = Vec::new();
-        match env.get(&n) {
-            Some(Decl::Def { ty, body }) => {
-                consts_in(ty, &mut next);
-                consts_in(body, &mut next);
-            }
-            Some(Decl::Axiom { ty }) => consts_in(ty, &mut next),
-            Some(Decl::Ind(info)) => next.extend(info.ctors.iter().cloned()),
-            Some(Decl::Ctor(info)) => {
-                consts_in(&info.ty, &mut next);
-                next.push(info.ind.clone());
-            }
-            Some(Decl::Rec { ind, ty }) => {
-                consts_in(ty, &mut next);
-                next.push(ind.clone());
-            }
-            None => {}
-        }
-        todo.extend(next);
-    }
-    seen
-}
-
-/// spec の意味は機械に依存してはならない: δ 閉包に機械層の名前も compiler も現れない。
-fn check_spec_independent(env: &Env, machine: &HashSet<String>) -> Result<(), String> {
-    let reach = closure(env, "spec");
-    let mut bad: Vec<&String> = reach
-        .iter()
-        .filter(|n| machine.contains(*n) || n.as_str() == "compiler")
-        .collect();
-    bad.sort();
-    match bad.first() {
-        None => Ok(()),
-        Some(n) => Err(format!("`spec` depends on the machine (`{}`); the meaning of a language must not mention RISC", n)),
-    }
-}
-
-/// 6 語すべてを検査する。
-pub fn check_contract(env: &Env, machine: &HashSet<String>) -> Vec<Item> {
-    let src = source_type(env);
+/// 6 語すべてを検査する。`spec_names` は仕様ファイルが定義した名前。
+pub fn check_contract(env: &Env, spec_names: &HashSet<String>) -> Vec<Item> {
+    let src = source_type(env, spec_names);
     let with_src = |f: &dyn Fn(Term) -> Result<(), String>| match &src {
         Ok(s) => f(s.clone()),
         Err(e) => Err(e.clone()),
@@ -142,7 +92,11 @@ pub fn check_contract(env: &Env, machine: &HashSet<String>) -> Vec<Item> {
         item("main", with_src(&|s| check_typed(env, "main", &s))),
         item("spec", with_src(&|s| {
             check_typed(env, "spec", &arrow(c("Nat"), arrow(s, arrow(c("List"), c("Obs")))))?;
-            check_spec_independent(env, machine)
+            if spec_names.contains("spec") {
+                Ok(())
+            } else {
+                Err("`spec` must be defined in the specification file, before the machine exists".into())
+            }
         })),
         item("compiler", src.clone().map(|_| ())),
         item("embed", with_src(&|s| check_typed(env, "embed", &arrow(c("CP"), s)))),
