@@ -1,19 +1,16 @@
 //! affidavit — レジスタマシンの上に言語・意味論・コンパイラを築き、
-//! その健全性を形式的に証明して初めてプログラムを動かせる難解言語。
+//! その正しさを形式的に証明して初めてプログラムを動かせる難解言語。
 //!
-//! モジュール構成(IMPLEMENTATION.md 参照):
-//! - `reg`    : Layer0 レジスタマシン(公理1)            [P0]
-//! - `kernel` : CIC 断片の証明カーネル(公理2)           [P1]
-//! - `sexp`   : 全レイヤー共通の S 式記法                 [P2]
-//! - `meta`   : .lang/.compiler/.proof ローダ            [P2]
-//! - `proof`  : ゴール命題生成 + 検証                     [P2]
-//! - `driver` : 実行フローの結線                          [P2]
-//! - `metacc` : メタコンパイラ ⟦·⟧_meta(CICₛ→Layer0)   [P3-P4]
+//! - `reg`     : 公理1 レジスタマシン(実機 VM)
+//! - `kernel`  : 公理2 CIC 断片の証明カーネル
+//! - `sexp`    : S 式ローダ(ユーザーファイル用の制限つきローダを含む)
+//! - `meta`    : prelude と枠組み(std / machine / minsky)のロード
+//! - `reflect` : カーネルの RProg 値を VM 命令列へ
+//! - `contract`: 予約語の契約(run の要件)の検査
 
 pub mod reg;
 pub mod kernel;
 pub mod sexp;
 pub mod meta;
-pub mod proof;
-pub mod driver;
-pub mod metacc;
+pub mod reflect;
+pub mod contract;

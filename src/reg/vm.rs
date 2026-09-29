@@ -1,26 +1,28 @@
-//! Layer0 VM。無限レジスタ/メモリ(読み 0 埋め・書き伸長)、fuel 付き実行ループ。
-//! TCB の一部: 他モジュールに依存しない純粋な実行器に保つ。
+//! Layer0 VM。カーネル内モデル `lang/machine.lang` の `exec1`/`step1` に 1 命令ずつ忠実な実行器。
+//! 無限レジスタ/メモリ(読み 0 埋め)、fuel 付き実行ループ。TCB の一部。
+//!
+//! カーネルとの対応で注意する点:
+//! - 範囲外の pc は `RHlt`(`fetch` の既定値)と同じく停止。
+//! - 値はカーネルでは上限のない Nat。i64 を溢れる演算は黙って wrap せず `Overflow` で止める。
 
 use super::isa::{Instr, Reg, Word};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 /// 実行の終了理由。
 #[derive(Debug, PartialEq, Eq)]
 pub enum Halt {
-    /// `Hlt` 命令で正常停止
+    /// 停止(`Hlt` 命令、または範囲外の pc)
     Hlt,
     /// fuel(最大ステップ数)を使い切った
     OutOfFuel,
-    /// pc がプログラム範囲外を指した
-    BadPc,
-    /// 負アドレスへのメモリアクセス
-    BadAddr,
+    /// i64 を溢れた(検証済みモデルの外)
+    Overflow,
 }
 
 /// レジスタマシンの状態。
 pub struct Vm {
     pub regs: Vec<Word>,
-    pub mem: Vec<Word>,
+    pub mem: HashMap<Word, Word>,
     pub pc: usize,
     pub input: VecDeque<Word>,
     pub output: Vec<Word>,
@@ -31,7 +33,7 @@ impl Vm {
     pub fn new(input: Vec<Word>) -> Self {
         Vm {
             regs: Vec::new(),
-            mem: Vec::new(),
+            mem: HashMap::new(),
             pc: 0,
             input: input.into_iter().collect(),
             output: Vec::new(),
@@ -53,25 +55,12 @@ impl Vm {
         self.regs[i] = v;
     }
 
-    #[inline]
-    fn mget(&self, addr: usize) -> Word {
-        self.mem.get(addr).copied().unwrap_or(0)
-    }
-
-    #[inline]
-    fn mset(&mut self, addr: usize, v: Word) {
-        if addr >= self.mem.len() {
-            self.mem.resize(addr + 1, 0);
-        }
-        self.mem[addr] = v;
-    }
-
     /// `prog` を最大 `fuel` ステップ実行する。
     pub fn run(&mut self, prog: &[Instr], fuel: u64) -> Halt {
         while self.steps < fuel {
             let instr = match prog.get(self.pc) {
                 Some(i) => i.clone(),
-                None => return Halt::BadPc,
+                None => return Halt::Hlt,
             };
             self.steps += 1;
             self.pc += 1;
@@ -81,37 +70,33 @@ impl Vm {
                     let v = self.rd(s);
                     self.wr(d, v);
                 }
-                Instr::Add(d, a, b) => {
-                    let v = self.rd(a).wrapping_add(self.rd(b));
-                    self.wr(d, v);
-                }
+                Instr::Add(d, a, b) => match self.rd(a).checked_add(self.rd(b)) {
+                    Some(v) => self.wr(d, v),
+                    None => return Halt::Overflow,
+                },
                 Instr::Sub(d, a, b) => {
-                    let v = self.rd(a).wrapping_sub(self.rd(b));
+                    let v = (self.rd(a) - self.rd(b)).max(0);
                     self.wr(d, v);
                 }
-                Instr::Monus(d, a, b) => {
-                    let v = self.rd(a).saturating_sub(self.rd(b)).max(0);
-                    self.wr(d, v);
+                Instr::Mul(d, a, b) => match self.rd(a).checked_mul(self.rd(b)) {
+                    Some(v) => self.wr(d, v),
+                    None => return Halt::Overflow,
+                },
+                Instr::Div(d, a, b) => {
+                    let (x, y) = (self.rd(a), self.rd(b));
+                    self.wr(d, if y == 0 { 0 } else { x / y });
                 }
-                Instr::Mul(d, a, b) => {
-                    let v = self.rd(a).wrapping_mul(self.rd(b));
-                    self.wr(d, v);
+                Instr::Mod(d, a, b) => {
+                    let (x, y) = (self.rd(a), self.rd(b));
+                    self.wr(d, if y == 0 { x } else { x % y });
                 }
                 Instr::Ld(d, a) => {
-                    let addr = self.rd(a);
-                    if addr < 0 {
-                        return Halt::BadAddr;
-                    }
-                    let v = self.mget(addr as usize);
+                    let v = self.mem.get(&self.rd(a)).copied().unwrap_or(0);
                     self.wr(d, v);
                 }
                 Instr::St(a, b) => {
-                    let addr = self.rd(a);
-                    if addr < 0 {
-                        return Halt::BadAddr;
-                    }
-                    let v = self.rd(b);
-                    self.mset(addr as usize, v);
+                    let (addr, v) = (self.rd(a), self.rd(b));
+                    self.mem.insert(addr, v);
                 }
                 Instr::Jz(r, addr) => {
                     if self.rd(r) == 0 {

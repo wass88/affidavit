@@ -1,6 +1,5 @@
-//! Layer1 ローダ + システム標準環境 + サンプル言語(P2)。
+//! 標準環境(prelude)と、枠組みファイル群のローダ。
 
-pub mod adder;
 pub mod loader;
 pub mod prelude;
 

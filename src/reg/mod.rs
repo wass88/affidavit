@@ -2,7 +2,6 @@
 
 pub mod isa;
 pub mod vm;
-pub mod asm;
 
 pub use isa::{Instr, Reg, Word};
 pub use vm::{Halt, Vm};

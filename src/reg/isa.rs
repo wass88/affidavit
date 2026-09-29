@@ -1,38 +1,40 @@
-//! Layer0 命令セット(DECISIONS D4: RISC 約12命令)。
+//! Layer0 命令セット。カーネル内モデル `lang/machine.lang` の `RI` と 1 対 1 に対応する。
 
-/// マシンワード。レジスタ値・メモリ値・即値はすべてこの型。
+/// マシンワード。値は常に非負(カーネルの Nat)。i64 を超える計算は `Halt::Overflow` で止める。
 pub type Word = i64;
 
-/// レジスタ番号。無限レジスタ(VM 側で遅延確保)。
+/// レジスタ番号。
 pub type Reg = u32;
 
-/// Layer0 命令。`Jz`/`Jmp` の分岐先は命令インデックス(アセンブラがラベルから解決)。
+/// Layer0 命令。`Jz`/`Jmp` の分岐先は命令インデックス。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Instr {
-    /// `rd = imm`
+    /// `rd = imm`(RSet)
     Set(Reg, Word),
-    /// `rd = rs`
+    /// `rd = rs`(RMov)
     Mov(Reg, Reg),
-    /// `rd = ra + rb`
+    /// `rd = ra + rb`(RAdd)
     Add(Reg, Reg, Reg),
-    /// `rd = ra - rb`
+    /// `rd = max(ra - rb, 0)`(RSub = monus)
     Sub(Reg, Reg, Reg),
-    /// `rd = max(ra - rb, 0)`(自然数の切り捨て減算。カーネルの `RSub` = monus に忠実)
-    Monus(Reg, Reg, Reg),
-    /// `rd = ra * rb`
+    /// `rd = ra * rb`(RMul)
     Mul(Reg, Reg, Reg),
-    /// `rd = M[ra]`
+    /// `rd = ra / rb`、`rb = 0` なら 0(RDiv)
+    Div(Reg, Reg, Reg),
+    /// `rd = ra mod rb`、`rb = 0` なら `ra`(RMod)
+    Mod(Reg, Reg, Reg),
+    /// `rd = M[ra]`(RLd)
     Ld(Reg, Reg),
-    /// `M[ra] = rb`
+    /// `M[ra] = rb`(RSt)
     St(Reg, Reg),
-    /// `if ra == 0 then pc = addr`
+    /// `if ra == 0 then pc = addr`(RJz)
     Jz(Reg, usize),
-    /// `pc = addr`
+    /// `pc = addr`(RJmp)
     Jmp(usize),
-    /// 入力テープから1語読み `rd` へ(尽きていたら 0)
+    /// 入力テープから 1 語読み `rd` へ、尽きていたら 0(RIn)
     In(Reg),
-    /// `ra` を出力テープへ
+    /// `ra` を出力テープへ(ROut)
     Out(Reg),
-    /// 停止
+    /// 停止(RHlt)
     Hlt,
 }
