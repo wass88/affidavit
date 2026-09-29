@@ -36,6 +36,7 @@ task: build
     {{bin}} task tasks/sum.task.af lang/notary tasks/sum.notary.af
     {{bin}} task tasks/echo.task.af lang/codicil tasks/echo.codicil.af
     {{bin}} task tasks/fizzbuzz.task.af lang/notary tasks/fizzbuzz.notary.af
+    {{bin}} task tasks/fizzbuzz_n.task.af lang/codicil tasks/fizzbuzz_n.codicil.af
     -{{bin}} task tasks/echo.task.af lang/notary tasks/echo_hack.notary.af
 
 docker:

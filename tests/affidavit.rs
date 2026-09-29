@@ -262,6 +262,8 @@ fn tasks_are_solved_for_every_input() {
     solve(echo, CODICIL, include_str!("../tasks/echo.codicil.af")).expect("echo in Codicil");
     // 入力のない課題: 証明はカーネルの計算そのもの
     solve(include_str!("../tasks/fizzbuzz.task.af"), NOTARY, include_str!("../tasks/fizzbuzz.notary.af")).expect("fizzbuzz");
+    // 入力で与えた n まで: すべての n について
+    solve(include_str!("../tasks/fizzbuzz_n.task.af"), CODICIL, include_str!("../tasks/fizzbuzz_n.codicil.af")).expect("fizzbuzz_n");
 }
 
 /// ★ テストケースのハック: 短い入力なら echo と同じ出力。だが全入力についての宣誓は通らない。

@@ -20,7 +20,7 @@ What we actually want to say is a property: *for every input*, this program prin
     (-> (Eq Bool (nonzero inp) true) (Eq Obs o (obs (rev inp) true)))))
 ```
 
-and FizzBuzz is `o = obs (rev fizzbuzz) true`, where `fizzbuzz` is the text written out from its definition (`tasks/fizzbuzz.task.af`). A solution is a program, a fuel for each input, and a proof that for every input the program's observation after that fuel satisfies `task`. The task file is loaded before any language exists, so the same task can be solved in any language. Combined with the language's oath, the kernel derives the same proposition about the real machine running the compiled program.
+and FizzBuzz is `o = obs (rev fizzbuzz) true`, where `fizzbuzz` is the text written out from its definition (`tasks/fizzbuzz.task.af`). With input, FizzBuzz up to `n` is `o = obs (rev (lines (head inp))) true` (`tasks/fizzbuzz_n.task.af`); its Codicil solution is proved for every `n` by induction over the loop, not for the handful of `n` a judge would try. A solution is a program, a fuel for each input, and a proof that for every input the program's observation after that fuel satisfies `task`. The task file is loaded before any language exists, so the same task can be solved in any language. Combined with the language's oath, the kernel derives the same proposition about the real machine running the compiled program.
 
 ```sh
 affidavit task tasks/echo.task.af lang/notary  tasks/echo.notary.af       # SOLVED
@@ -169,6 +169,8 @@ Program files may define ordinary kernel functions to build code, so string outp
 | `affidavit task tasks/echo.task.af lang/notary tasks/echo.notary.af` | SOLVED: echo, for every input |
 | `affidavit task tasks/sum.task.af lang/notary tasks/sum.notary.af` | SOLVED: the sum of the input bytes |
 | `affidavit task tasks/fizzbuzz.task.af lang/notary tasks/fizzbuzz.notary.af` | SOLVED: FizzBuzz, proved by the kernel running it |
+| `affidavit task tasks/fizzbuzz_n.task.af lang/codicil tasks/fizzbuzz_n.codicil.af` | SOLVED: FizzBuzz up to an input n, for every n (Codicil, by induction) |
+| `printf '\017' \| affidavit lang/codicil examples/fizzbuzz_n.codicil.af` | FizzBuzz up to 15 |
 | `affidavit task tasks/echo.task.af lang/codicil tasks/echo.codicil.af` | SOLVED: the same task, in Codicil |
 | `affidavit task tasks/echo.task.af lang/notary tasks/echo_hack.notary.af` | REJECTED: passes short tests, fails the oath |
 | `printf 27 \| affidavit lang/notary/spec.af examples/perjury.impl.af lang/notary/proof.af examples/digitsum.prog.af` | REJECTED before `main` runs |
