@@ -42,7 +42,7 @@ pub enum Sexp {
 }
 
 impl Sexp {
-    fn as_atom(&self) -> Option<&str> {
+    pub fn as_atom(&self) -> Option<&str> {
         match self {
             Sexp::Atom(s) => Some(s),
             _ => None,
@@ -291,33 +291,54 @@ pub fn load_str(env: &mut Env, src: &str) -> Result<(), String> {
 ///    帰納型は型名・構成子名・再帰子名のすべてを確かめる。
 pub fn load_user_str(env: &mut Env, src: &str) -> Result<(), String> {
     for form in parse(src)? {
-        if let Sexp::List(items) = &form {
-            let kind = items.first().and_then(Sexp::as_atom);
-            if kind == Some("axiom") {
-                let name = items.get(1).and_then(Sexp::as_atom).unwrap_or("?");
-                return Err(format!("axiom `{}`: unproven assumptions are not accepted", name));
-            }
-            let mut names: Vec<String> = Vec::new();
-            if let Some(n) = items.get(1).and_then(Sexp::as_atom) {
-                names.push(n.to_string());
-                if kind == Some("inductive") {
-                    names.push(format!("{}_rec", n));
-                    for c in items.iter().skip(3) {
-                        if let Sexp::List(parts) = c {
-                            if let Some(cn) = parts.first().and_then(Sexp::as_atom) {
-                                names.push(cn.to_string());
-                            }
+        load_user_form(env, &form)?;
+    }
+    Ok(())
+}
+
+/// フォームが定義する名前(帰納型は型名・再帰子名・構成子名)。
+pub fn defined_names(form: &Sexp) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    if let Sexp::List(items) = form {
+        let kind = items.first().and_then(Sexp::as_atom);
+        if let Some(n) = items.get(1).and_then(Sexp::as_atom) {
+            names.push(n.to_string());
+            if kind == Some("inductive") {
+                names.push(format!("{}_rec", n));
+                for c in items.iter().skip(3) {
+                    if let Sexp::List(parts) = c {
+                        if let Some(cn) = parts.first().and_then(Sexp::as_atom) {
+                            names.push(cn.to_string());
                         }
                     }
                 }
             }
-            if let Some(dup) = names.iter().find(|n| env.get(n).is_some()) {
-                return Err(format!("`{}` is already defined (redefinition is not allowed)", dup));
-            }
         }
-        load_form(env, &form)?;
     }
-    Ok(())
+    names
+}
+
+/// `load_user_str` の 1 フォーム版。
+pub fn load_user_form(env: &mut Env, form: &Sexp) -> Result<(), String> {
+    if let Sexp::List(items) = form {
+        if items.first().and_then(Sexp::as_atom) == Some("axiom") {
+            let name = items.get(1).and_then(Sexp::as_atom).unwrap_or("?");
+            return Err(format!("axiom `{}`: unproven assumptions are not accepted", name));
+        }
+    }
+    if let Some(dup) = defined_names(form).iter().find(|n| env.get(n).is_some()) {
+        return Err(format!("`{}` is already defined (redefinition is not allowed)", dup));
+    }
+    load_form(env, form)
+}
+
+/// 名前 x ∈ names を prefix + x に書き換える(束縛変数も同じく書き換わるので意味は変わらない)。
+pub fn rename(form: &Sexp, names: &std::collections::HashSet<String>, prefix: &str) -> Sexp {
+    match form {
+        Sexp::Atom(a) if names.contains(a) => Sexp::Atom(format!("{}{}", prefix, a)),
+        Sexp::Atom(a) => Sexp::Atom(a.clone()),
+        Sexp::List(xs) => Sexp::List(xs.iter().map(|x| rename(x, names, prefix)).collect()),
+    }
 }
 
 fn load_inductive(env: &mut Env, items: &[Sexp]) -> Result<(), String> {

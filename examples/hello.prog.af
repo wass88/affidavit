@@ -1,7 +1,7 @@
 ; ============================================================================
 ;  hello.prog.af ── Hello, world!
 ;
-;    affidavit lang/notary.lang.af examples/hello.prog.af
+;    affidavit lang/notary examples/hello.prog.af
 ; ============================================================================
 
 (def main Pg

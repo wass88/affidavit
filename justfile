@@ -1,9 +1,9 @@
 bin := "target/release/affidavit"
-lang := "lang/notary.spec.af lang/notary.impl.af"
+lang := "lang/notary"
 bf_hello := "++++++++[>++++[>++>+++>+++>+<<<<-]>+>+>->>+[<]<-]>>.>---.+++++++..+++.>>.<-.<.+++.------.--------.>>+.>++.!"
 
 # 応募物に入れるファイル(target/ や gitignore 対象は入れない)
-entry_files := "remarks.markdown authors.markdown LICENSE README.md Dockerfile .dockerignore Cargo.toml Cargo.lock src lang examples tests justfile"
+entry_files := "remarks.markdown authors.markdown LICENSE README.md Dockerfile .dockerignore Cargo.toml Cargo.lock src lang examples tests tasks justfile"
 
 default: demo
 
@@ -22,7 +22,7 @@ demo: build
     printf stressed | {{bin}} {{lang}} examples/reverse.prog.af; echo
     printf 'notarized\n' | {{bin}} {{lang}} examples/cat.prog.af
     printf '{{bf_hello}}' | {{bin}} {{lang}} examples/bf.prog.af
-    -printf 27 | {{bin}} lang/notary.spec.af examples/perjury.impl.af examples/digitsum.prog.af
+    -printf 27 | {{bin}} lang/notary/spec.af examples/perjury.impl.af lang/notary/proof.af examples/digitsum.prog.af
 
 verify: build
     {{bin}} verify {{lang}} examples/hello.prog.af
@@ -32,7 +32,7 @@ docker:
     docker run -i --rm affidavit {{lang}} examples/hello.prog.af < /dev/null
     docker run -i --rm affidavit {{lang}} examples/fizzbuzz.prog.af < /dev/null | tail -3
     printf '{{bf_hello}}' | docker run -i --rm affidavit {{lang}} examples/bf.prog.af
-    -printf 27 | docker run -i --rm affidavit lang/notary.spec.af examples/perjury.impl.af examples/digitsum.prog.af
+    -printf 27 | docker run -i --rm affidavit lang/notary/spec.af examples/perjury.impl.af lang/notary/proof.af examples/digitsum.prog.af
 
 # entry.zip を作る(匿名性チェック付き)
 zip:

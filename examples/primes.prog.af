@@ -1,7 +1,7 @@
 ; ============================================================================
 ;  primes.prog.af ── エラトステネスの篩で 100 以下の素数を出す(合成数の印を V[200..] に置く)
 ;
-;    affidavit lang/notary.lang.af examples/primes.prog.af
+;    affidavit lang/notary examples/primes.prog.af
 ; ============================================================================
 
 (def main Pg

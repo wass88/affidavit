@@ -14,8 +14,9 @@ use affidavit::reflect::{nat_to_u64, reflect_rprog};
 use affidavit::reg::{Halt, Vm};
 use std::collections::HashSet;
 
-const SPEC: &str = include_str!("../lang/notary.spec.af");
-const IMPL: &str = include_str!("../lang/notary.impl.af");
+const SPEC: &str = include_str!("../lang/notary/spec.af");
+const IMPL: &str = include_str!("../lang/notary/impl.af");
+const PROOF: &str = include_str!("../lang/notary/proof.af");
 
 /// 仕様 → 機械 → 残りのファイル の順にロードする。
 fn env_with(spec: &str, rest: &[&str]) -> (Env, HashSet<String>) {
@@ -34,7 +35,7 @@ fn load_err(spec: &str, rest: &[&str]) -> String {
 
 /// (compiler main) を実機 VM で走らせ、出力バイトを返す。
 fn run(prog: &str, input: &[u8]) -> String {
-    let (env, spec_names) = env_with(SPEC, &[IMPL, prog]);
+    let (env, spec_names) = env_with(SPEC, &[IMPL, PROOF, prog]);
     let items = check_contract(&env, &spec_names);
     for it in &items {
         assert!(it.ok, "contract `{}` failed: {}", it.name, it.why);
@@ -48,7 +49,7 @@ fn run(prog: &str, input: &[u8]) -> String {
 
 #[test]
 fn notary_satisfies_all_six_contracts() {
-    let (env, spec_names) = env_with(SPEC, &[IMPL, include_str!("../examples/hello.prog.af")]);
+    let (env, spec_names) = env_with(SPEC, &[IMPL, PROOF, include_str!("../examples/hello.prog.af")]);
     for it in check_contract(&env, &spec_names) {
         assert!(it.ok, "`{}`: {}", it.name, it.why);
     }
@@ -105,7 +106,7 @@ fn brainfuck_interpreter() {
 /// ★ 偽証: 仕様は正しいまま、実装のコンパイラだけが引き算を足し算へ翻訳する。宣誓は同じでも、カーネルが拒否する。
 #[test]
 fn perjury_is_rejected() {
-    let err = load_err(SPEC, &[include_str!("../examples/perjury.impl.af")]);
+    let err = load_err(SPEC, &[include_str!("../examples/perjury.impl.af"), PROOF]);
     assert!(err.contains("exec_op"), "{err}");
 }
 
@@ -181,7 +182,7 @@ fn list_value(env: &Env, t: &Term) -> Vec<u64> {
 /// ★ カーネルで直接評価した意味(spec)と、実機 VM の実行が一致する。
 #[test]
 fn spec_agrees_with_the_machine() {
-    let (env, _) = env_with(SPEC, &[IMPL, include_str!("../examples/digitsum.prog.af")]);
+    let (env, _) = env_with(SPEC, &[IMPL, PROOF, include_str!("../examples/digitsum.prog.af")]);
     // spec 8 main "27" = obs [10, 57] true(出力テープは新しい順)
     let spec = napp(napp(napp(nconst("spec"), nat(8)), nconst("main")), list(&[50, 55]));
     let out = list_value(&env, &napp(nconst("oOut"), spec.clone()).lower());

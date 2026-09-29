@@ -1,0 +1,80 @@
+; ============================================================================
+;  task.lang ── 課題の正準命題 Solves と、それを機械へ運ぶ定理 machine_solves
+;
+;  コードゴルフの「テストケースが通れば正解」は、テストケースのハックを招く。
+;  本当に確かめたいのは、課題の性質を満たすことのはず。課題ファイル(*.task.af)は性質だけを書く:
+;
+;    pre  : List → Bool           入力の前提(例: 数字 2 文字)
+;    post : List → List → Bool    入力と出力(書いた順)の関係(例: 出力は 2 桁の和の 10 進表記)
+;
+;  解答は、プログラム main と、その証明 solution の組である。
+;
+;    fuel : List → Nat            入力ごとの歩数(作者が選ぶ)
+;    solution : Solves Src spec main pre post fuel
+;
+;  ∀ 入力. pre を満たすなら、main を spec の上で fuel 歩走らせると停止していて、出力は post を満たす。
+;  テストケースはない。すべての入力について、である。
+; ============================================================================
+
+; 出力テープは新しい順なので、書いた順に直して post に渡す
+(def rev_app (-> List (-> List List))
+  (lambda (l List)
+    (List_rec (lambda (_ List) (-> List List))
+      (lambda (acc List) acc)
+      (lambda ((x Nat) (r List) (ih (-> List List))) (lambda (acc List) (ih (cons x acc))))
+      l)))
+(def rev (-> List List) (lambda (l List) (rev_app l nil)))
+
+; 観測 o が課題を満たす: 停止していて、出力が post を満たす
+(def accepts (-> (-> List (-> List Bool)) (-> List (-> Obs Bool)))
+  (lambda ((post (-> List (-> List Bool))) (inp List) (o Obs))
+    (and (oHalted o) (post inp (rev (oOut o))))))
+
+; 正準命題 Solves(予約語 solution の型)
+(def Solves
+  (forall (Src Type0)
+    (-> (-> Nat (-> Src (-> List Obs)))
+      (-> Src (-> (-> List Bool) (-> (-> List (-> List Bool)) (-> (-> List Nat) Type0))))))
+  (lambda ((Src Type0) (sp (-> Nat (-> Src (-> List Obs)))) (prog Src)
+           (pre (-> List Bool)) (post (-> List (-> List Bool))) (fuel (-> List Nat)))
+    (forall (inp List)
+      (-> (Eq Bool (pre inp) true)
+          (Eq Bool (accepts post inp (sp (fuel inp) prog inp)) true)))))
+
+(def cert_obs (-> Cert Obs) (lambda (c Cert) (Cert_rec (lambda (_ Cert) Obs) (lambda ((o Obs) (b Bool)) o) c)))
+
+; 言語の宣誓(Sat)とプログラムの宣誓(Solves)を合わせると、実機の上で課題が解けている:
+;   ∀ 入力. pre を満たすなら、コンパイル結果を steps (fuel 入力) main 入力 ステップ走らせた実機は
+;   停止していて、その出力は post を満たす。
+(def machine_solves
+  (forall (Src Type0)
+  (forall (comp (-> Src RProg))
+  (forall (sp (-> Nat (-> Src (-> List Obs))))
+  (forall (steps (-> Nat (-> Src (-> List Nat))))
+  (forall (prog Src)
+  (forall (pre (-> List Bool))
+  (forall (post (-> List (-> List Bool)))
+  (forall (fuel (-> List Nat))
+    (-> (Sat Src comp sp steps)
+      (-> (Solves Src sp prog pre post fuel)
+        (forall (inp List)
+          (-> (Eq Bool (pre inp) true)
+              (Eq Bool (accepts post inp (robs (run (steps (fuel inp) prog inp) (comp prog) (rinit_in inp))))
+                       true)))))))))))))
+  (lambda ((Src Type0) (comp (-> Src RProg)) (sp (-> Nat (-> Src (-> List Obs))))
+           (steps (-> Nat (-> Src (-> List Nat)))) (prog Src) (pre (-> List Bool))
+           (post (-> List (-> List Bool))) (fuel (-> List Nat))
+           (hs (Sat Src comp sp steps)) (hv (Solves Src sp prog pre post fuel))
+           (inp List) (hp (Eq Bool (pre inp) true)))
+    (J Obs (sp (fuel inp) prog inp)
+      (lambda ((o Obs) (_ (Eq Obs (sp (fuel inp) prog inp) o))) (Eq Bool (accepts post inp o) true))
+      (hv inp hp)
+      (robs (run (steps (fuel inp) prog inp) (comp prog) (rinit_in inp)))
+      (eq_sym Obs
+        (robs (run (steps (fuel inp) prog inp) (comp prog) (rinit_in inp)))
+        (sp (fuel inp) prog inp)
+        (cong Cert Obs cert_obs
+          (cert (robs (run (steps (fuel inp) prog inp) (comp prog) (rinit_in inp)))
+                (leb (fuel inp) (steps (fuel inp) prog inp)))
+          (cert (sp (fuel inp) prog inp) true)
+          (hs (fuel inp) prog inp))))))

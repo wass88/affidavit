@@ -1,7 +1,7 @@
 ; ============================================================================
 ;  reverse.prog.af ── 入力を逆順に出す(配列 V[100..] に溜める)
 ;
-;    printf stressed | affidavit lang/notary.lang.af examples/reverse.prog.af   # desserts
+;    printf stressed | affidavit lang/notary examples/reverse.prog.af   # desserts
 ; ============================================================================
 
 (def main Pg

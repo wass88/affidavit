@@ -104,3 +104,72 @@ pub fn check_contract(env: &Env, spec_names: &HashSet<String>) -> Vec<Item> {
         item("complete", with_src(&|s| check_canonical(env, "complete", "Complete", [s, c("embed"), c("spec")]))),
     ]
 }
+
+/// 課題の予約語(task モード)。`task_names` は課題ファイルが定義した名前。
+///
+/// | 語       | 要件                                                          |
+/// |----------|---------------------------------------------------------------|
+/// | pre      | 型 = List → Bool、課題ファイルで定義されていること              |
+/// | post     | 型 = List → List → Bool、課題ファイルで定義されていること       |
+/// | solution | 型 = Solves Src spec main pre post _(conv で厳密一致)         |
+pub fn check_task(env: &Env, spec_names: &HashSet<String>, task_names: &HashSet<String>) -> Vec<Item> {
+    let in_task = |name: &str, want: Term| -> Result<(), String> {
+        check_typed(env, name, &want)?;
+        if task_names.contains(name) {
+            Ok(())
+        } else {
+            Err(format!("`{}` must be defined in the task file", name))
+        }
+    };
+    let solution = source_type(env, spec_names).and_then(|s| {
+        let ty = env.type_of_const("solution").ok_or("`solution` is not defined")?;
+        let (h, args) = spine(&ty);
+        if !matches!(h, Term::Const(ref x) if x == "Solves") || args.len() != 6 {
+            return Err("the type of `solution` must be (Solves …)".into());
+        }
+        for (i, want) in [s, c("spec"), c("main"), c("pre"), c("post")].iter().enumerate() {
+            if !conv(env, &args[i], want) {
+                return Err(format!("argument {} of (Solves …) does not match", i + 1));
+            }
+        }
+        Ok(())
+    });
+    vec![
+        item("pre", in_task("pre", arrow(c("List"), c("Bool")))),
+        item("post", in_task("post", arrow(c("List"), arrow(c("List"), c("Bool"))))),
+        item("solution", solution),
+    ]
+}
+
+/// 言語の宣誓とプログラムの宣誓を合わせた、実機上の定理を組み立てて型検査する。
+///
+///   machine_solves Src compiler spec steps main pre post fuel satisfaction solution
+///     : ∀ 入力. pre 入力 = true → accepts post 入力 (実機を steps (fuel 入力) main 入力 歩) = true
+///
+/// 契約と課題の検査がすべて通っていることが前提。返り値は定理の型。
+pub fn machine_theorem(env: &Env) -> Result<Term, String> {
+    let arg = |name: &str, head: &str, i: usize| -> Result<Term, String> {
+        let ty = env.type_of_const(name).ok_or(format!("`{}` is not defined", name))?;
+        let (h, args) = spine(&ty);
+        match (h, args.get(i)) {
+            (Term::Const(ref x), Some(a)) if x == head => Ok(a.clone()),
+            _ => Err(format!("the type of `{}` must be ({} …)", name, head)),
+        }
+    };
+    let t = crate::kernel::term::apps(
+        c("machine_solves"),
+        &[
+            arg("solution", "Solves", 0)?,
+            c("compiler"),
+            c("spec"),
+            arg("satisfaction", "Sat", 3)?,
+            c("main"),
+            c("pre"),
+            c("post"),
+            arg("solution", "Solves", 5)?,
+            c("satisfaction"),
+            c("solution"),
+        ],
+    );
+    crate::kernel::check::infer_closed(env, &t)
+}

@@ -1,8 +1,8 @@
 ; ============================================================================
 ;  digitsum.prog.af ── 2 桁の数字を読んで、各桁の和を 10 進で出す
 ;
-;    printf 27 | affidavit lang/notary.lang.af examples/digitsum.prog.af   # 9
-;    printf 99 | affidavit lang/notary.lang.af examples/digitsum.prog.af   # 18
+;    printf 27 | affidavit lang/notary examples/digitsum.prog.af   # 9
+;    printf 99 | affidavit lang/notary examples/digitsum.prog.af   # 18
 ; ============================================================================
 
 (def main Pg

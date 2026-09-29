@@ -1,7 +1,7 @@
 ; ============================================================================
 ;  fizzbuzz.prog.af ── FizzBuzz(1 から 100 まで)
 ;
-;    affidavit lang/notary.lang.af examples/fizzbuzz.prog.af
+;    affidavit lang/notary examples/fizzbuzz.prog.af
 ;
 ;  変数 0 = i。文の番号がジャンプ先。
 ; ============================================================================

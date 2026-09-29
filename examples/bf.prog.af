@@ -3,7 +3,7 @@
 ;
 ;  入力 = Brainfuck のプログラム、'!'、プログラムへの入力。
 ;    printf '++++++++[>++++[>++>+++>+++>+<<<<-]>+>+>->>+[<]<-]>>.>---.+++++++..+++.>>.<-.<.+++.------.--------.>>+.>++.!' \
-;      | affidavit lang/notary.lang.af examples/bf.prog.af                # Hello World!
+;      | affidavit lang/notary examples/bf.prog.af                # Hello World!
 ;
 ;  変数: 0 = コード長 n、1 = ip、2 = ptr、3 = 今の命令 c、4 = 括弧の深さ、5 = 作業用
 ;  配列: コード V[10..]、テープ V[600..](セルは 0..255 で折り返す)
