@@ -1,7 +1,7 @@
 //! Affidavit の end-to-end テスト。
 //!
 //! - Notary の 6 契約がすべて成り立ち、各例が実機 VM で期待どおりに動く
-//! - 偽証(perjury.lang.af)・公理・再定義・機械を参照する spec はすべて拒否される
+//! - 間違ったコンパイラ(bad_compiler.impl.af)・公理・再定義・機械を参照する spec はすべて拒否される
 //! - カーネルで直接評価した spec と、コンパイル結果の実機実行が一致する
 
 use affidavit::contract::check_contract;
@@ -103,10 +103,10 @@ fn brainfuck_interpreter() {
     assert_eq!(run(include_str!("../examples/bf.prog.af"), b",[.,]!echo"), "echo");
 }
 
-/// ★ 偽証: 仕様は正しいまま、実装のコンパイラだけが引き算を足し算へ翻訳する。宣誓は同じでも、カーネルが拒否する。
+/// ★ 間違ったコンパイラ: 仕様は正しいまま、実装のコンパイラだけが引き算を足し算へ翻訳する。証明は同じでも、カーネルが拒否する。
 #[test]
-fn perjury_is_rejected() {
-    let err = load_err(SPEC, &[include_str!("../examples/perjury.impl.af"), PROOF]);
+fn bad_compiler_is_rejected() {
+    let err = load_err(SPEC, &[include_str!("../examples/bad_compiler.impl.af"), PROOF]);
     assert!(err.contains("exec_op"), "{err}");
 }
 
@@ -193,7 +193,7 @@ fn spec_agrees_with_the_machine() {
 }
 
 // ---------------------------------------------------------------------------
-// Codicil: Notary を取り込み、その宣誓を引用して自分の宣誓を組み立てる
+// Codicil: Notary を取り込み、その証明を引用して自分の証明を組み立てる
 // ---------------------------------------------------------------------------
 
 use affidavit::contract::{check_task, machine_theorem};
@@ -223,12 +223,12 @@ const CODICIL: [&str; 3] = [
 ];
 
 #[test]
-fn codicil_is_sworn_on_top_of_notary() {
+fn codicil_is_proven_on_top_of_notary() {
     let l = load_job(None, CODICIL, include_str!("../examples/primes.codicil.af")).expect("loads");
     for it in check_contract(&l.env, &l.spec_names) {
         assert!(it.ok, "`{}`: {}", it.name, it.why);
     }
-    // Notary の宣誓は接頭辞付きで取り込まれている
+    // Notary の証明は接頭辞付きで取り込まれている
     assert!(l.env.get("notary.satisfaction").is_some());
     let rp = normalize(&l.env, &napp(nconst("compiler"), nconst("main")).lower());
     let code = reflect_rprog(&l.env, &rp).expect("RProg");
@@ -268,7 +268,7 @@ fn tasks_are_solved_for_every_input() {
     solve(include_str!("../tasks/sort.task.af"), CODICIL, include_str!("../tasks/sort.codicil.af")).expect("sort");
 }
 
-/// ★ テストケースのハック: 短い入力なら echo と同じ出力。だが全入力についての宣誓は通らない。
+/// ★ テストケースのハック: 短い入力なら echo と同じ出力。だが全入力についての証明は通らない。
 #[test]
 fn test_case_hacks_are_rejected() {
     let err = solve(include_str!("../tasks/echo.task.af"), NOTARY, include_str!("../tasks/echo_hack.notary.af")).unwrap_err();

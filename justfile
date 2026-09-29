@@ -13,7 +13,7 @@ build:
 test:
     cargo test --release
 
-# 全デモ: 成功例と偽証の拒否
+# 全デモ: 成功例と、間違ったコンパイラの拒否
 demo: build
     {{bin}} {{lang}} examples/hello.prog.af < /dev/null
     {{bin}} {{lang}} examples/fizzbuzz.prog.af < /dev/null | tail -5
@@ -22,7 +22,7 @@ demo: build
     printf stressed | {{bin}} {{lang}} examples/reverse.prog.af; echo
     printf 'notarized\n' | {{bin}} {{lang}} examples/cat.prog.af
     printf '{{bf_hello}}' | {{bin}} {{lang}} examples/bf.prog.af
-    -printf 27 | {{bin}} lang/notary/spec.af examples/perjury.impl.af lang/notary/proof.af examples/digitsum.prog.af
+    -printf 27 | {{bin}} lang/notary/spec.af examples/bad_compiler.impl.af lang/notary/proof.af examples/digitsum.prog.af
     {{bin}} lang/codicil examples/fizzbuzz.codicil.af < /dev/null | tail -5
     {{bin}} lang/codicil examples/primes.codicil.af < /dev/null | tr '\n' ' '; echo
 
@@ -45,7 +45,7 @@ docker:
     docker run -i --rm affidavit {{lang}} examples/hello.prog.af < /dev/null
     docker run -i --rm affidavit {{lang}} examples/fizzbuzz.prog.af < /dev/null | tail -3
     printf '{{bf_hello}}' | docker run -i --rm affidavit {{lang}} examples/bf.prog.af
-    -printf 27 | docker run -i --rm affidavit lang/notary/spec.af examples/perjury.impl.af lang/notary/proof.af examples/digitsum.prog.af
+    -printf 27 | docker run -i --rm affidavit lang/notary/spec.af examples/bad_compiler.impl.af lang/notary/proof.af examples/digitsum.prog.af
 
 # entry.zip を作る(匿名性チェック付き)
 zip:

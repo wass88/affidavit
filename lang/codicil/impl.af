@@ -1,9 +1,9 @@
 ; ============================================================================
 ;  codicil/impl.af ── Codicil の実装: Notary への翻訳と、Minsky 機械の埋め込み(証明は proof.af)
 ;
-;  Codicil は RISC へ直接コンパイルしない。宣誓済みの Notary へ翻訳し、Notary のコンパイラに渡す。
+;  Codicil は RISC へ直接コンパイルしない。証明済みの Notary へ翻訳し、Notary のコンパイラに渡す。
 ;  Notary は丸ごと取り込み、名前はすべて notary. 付きになる(notary.compiler、notary.satisfaction …)。
-;  Codicil の宣誓は、Notary の宣誓を引用して組み立てる。
+;  Codicil の証明は、Notary の証明を引用して組み立てる。
 ;
 ;    compiler      ブロック構造を Notary の文の列へ平らにし(ジャンプ先は番地で埋める)、notary.compiler へ
 ;    embed         Minsky 機械 → Codicil(while 1 周 = Minsky 1 歩)

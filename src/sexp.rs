@@ -286,7 +286,7 @@ pub fn load_str(env: &mut Env, src: &str) -> Result<(), String> {
 }
 
 /// ユーザーの言語/プログラムファイル用ローダ。`load_str` に加えて次を拒否する:
-///  - `axiom`: 公理を置けば satisfaction/complete を証明なしで「宣誓」できてしまう。
+///  - `axiom`: 公理を置けば satisfaction/complete を証明なしで満たせてしまう。
 ///  - 既存名の再定義: 上書きを許すと共有層の Sat/Complete/run などを差し替えて契約をすり抜けられる。
 ///    帰納型は型名・構成子名・再帰子名のすべてを確かめる。
 pub fn load_user_str(env: &mut Env, src: &str) -> Result<(), String> {

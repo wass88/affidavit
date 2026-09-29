@@ -135,7 +135,7 @@ pub fn check_task(env: &Env, spec_names: &HashSet<String>, task_names: &HashSet<
     vec![item("task", task), item("solution", solution)]
 }
 
-/// 言語の宣誓とプログラムの宣誓を合わせた、実機上の定理を組み立てて型検査する。
+/// 言語の証明とプログラムの証明を合わせた、実機上の定理を組み立てて型検査する。
 ///
 ///   machine_solves Src compiler spec steps main task fuel satisfaction solution
 ///     : ∀ 入力. task 入力 (実機を steps (fuel 入力) main 入力 歩走らせた観測)

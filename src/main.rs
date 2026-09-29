@@ -40,11 +40,11 @@ fn main() -> ExitCode {
 }
 
 fn help() {
-    println!("affidavit — no program runs until its language has sworn, and been checked.");
+    println!("affidavit — no program runs until its language and its solution are proven correct.");
     println!();
     println!("  affidavit <language> <program.prog.af>");
     println!("      <language> is a directory holding spec.af (syntax and meaning), impl.af");
-    println!("      (compiler) and proof.af (the sworn statements), or those files in order.");
+    println!("      (compiler) and proof.af (the proofs), or those files in order.");
     println!("      spec.af is loaded before the RISC machine exists. Every definition is");
     println!("      type-checked, the six reserved words are checked, and (compiler main) runs");
     println!("      on the machine. stdin bytes -> input tape, output tape -> stdout.");
@@ -58,7 +58,7 @@ fn help() {
     println!("      `task : List -> Obs -> Type0` and is loaded before any language exists.");
     println!("      The solution holds main, a fuel, and a proof `solution` that for EVERY");
     println!("      input, the observation of main after that fuel satisfies task.");
-    println!("      No test cases. With the language's own oath, this carries to the machine.");
+    println!("      No test cases. With the language's own proof, this carries to the machine.");
     println!("      e.g. affidavit task tasks/echo.task.af lang/notary tasks/echo.notary.af");
 }
 
@@ -138,7 +138,7 @@ fn run(args: &[String]) -> ExitCode {
     let l = match load_files(None, &expand(args)) {
         Ok(x) => x,
         Err(e) => {
-            eprintln!("REJECTED: a sworn statement failed the kernel check. main was not run.");
+            eprintln!("REJECTED: a proof failed the kernel check. main was not run.");
             eprintln!("{}", e);
             return ExitCode::FAILURE;
         }
@@ -174,11 +174,11 @@ fn execute(env: &Env) -> ExitCode {
     match halt {
         Halt::Hlt => ExitCode::SUCCESS,
         Halt::OutOfFuel => {
-            eprintln!("(stopped after {} steps without halting; the output so far is a prefix of the sworn output)", FUEL);
+            eprintln!("(stopped after {} steps without halting; the output so far is a prefix of the specified output)", FUEL);
             ExitCode::FAILURE
         }
         Halt::Overflow => {
-            eprintln!("(stopped: a value would exceed 2^63, outside what this machine can represent; the output so far is a prefix of the sworn output)");
+            eprintln!("(stopped: a value would exceed 2^63, outside what this machine can represent; the output so far is a prefix of the specified output)");
             ExitCode::FAILURE
         }
     }
@@ -213,7 +213,7 @@ fn verify(args: &[String]) -> ExitCode {
     let l = match load_files(None, &expand(args)) {
         Ok(x) => x,
         Err(e) => {
-            eprintln!("✗ REJECTED (a sworn statement failed the kernel check): {}", e);
+            eprintln!("✗ REJECTED (a proof failed the kernel check): {}", e);
             return ExitCode::FAILURE;
         }
     };
@@ -236,15 +236,15 @@ fn task(args: &[String]) -> ExitCode {
     let l = match load_files(Some(Path::new(&args[0])), &expand(&args[1..])) {
         Ok(x) => x,
         Err(e) => {
-            eprintln!("✗ REJECTED (a sworn statement failed the kernel check): {}", e);
+            eprintln!("✗ REJECTED (a proof failed the kernel check): {}", e);
             return ExitCode::FAILURE;
         }
     };
     println!("✓ loaded: the kernel type-checked every definition (every proof in these files is valid)");
-    println!("the language's oath:");
+    println!("the language:");
     let lang = check_contract(&l.env, &l.spec_names);
     report(&lang);
-    println!("the program's oath:");
+    println!("the solution:");
     let prog = check_task(&l.env, &l.spec_names, &l.task_names);
     report(&prog);
     if lang.iter().chain(prog.iter()).any(|it| !it.ok) {

@@ -1,11 +1,11 @@
 ; ============================================================================
-;  perjury.impl.af ── 偽証。lang/notary/impl.af とコンパイラの 1 語だけが違う。
+;  bad_compiler.impl.af ── 間違ったコンパイラ。lang/notary/impl.af と 1 語だけが違う。
 ;
 ;  仕様(spec.af)と証明(proof.af)は Notary のものをそのまま使う。実装のコンパイラ mkop だけが、
-;  引き算 osub を RAdd(足し算)へ翻訳する。証明は一字一句同じなのに、カーネルは宣誓を検査し、
+;  引き算 osub を RAdd(足し算)へ翻訳する。証明は一字一句同じなのに、カーネルは証明を検査し、
 ;  偽りを見抜いて、プログラムを一切走らせない。
 ;
-;    printf 27 | affidavit lang/notary/spec.af examples/perjury.impl.af lang/notary/proof.af examples/digitsum.prog.af
+;    printf 27 | affidavit lang/notary/spec.af examples/bad_compiler.impl.af lang/notary/proof.af examples/digitsum.prog.af
 ; ============================================================================
 
 ; ============================================================================

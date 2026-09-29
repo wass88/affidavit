@@ -11,7 +11,7 @@
 //! 仕様は機械より前に読み込まれるので、機械やコンパイラを参照しようがない。
 //! 機械層は再定義禁止のローダで読むので、仕様が機械の名前を先取りしていれば読み込みが失敗する。
 //!
-//! 段階 5 のファイルは `(import <言語ディレクトリ> <接頭辞>)` で、宣誓済みの別の言語を
+//! 段階 5 のファイルは `(import <言語ディレクトリ> <接頭辞>)` で、証明済みの別の言語を
 //! 部品として取り込める。取り込んだ言語が定義する名前はすべて `<接頭辞>.` 付きになる
 //! (例: `(import "../notary" notary)` → `notary.compiler`、`notary.satisfaction`)。
 
@@ -77,7 +77,7 @@ fn as_import(form: &Sexp) -> Option<Result<(String, String), String>> {
     })
 }
 
-/// 宣誓済みの言語を接頭辞付きで取り込む。
+/// 証明済みの言語を接頭辞付きで取り込む。
 fn load_library(env: &mut Env, files: &[(String, String)], prefix: &str) -> Result<(), String> {
     let mut parsed = Vec::new();
     for (name, src) in files {

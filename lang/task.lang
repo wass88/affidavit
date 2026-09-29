@@ -27,7 +27,7 @@
 
 (def cert_obs (-> Cert Obs) (lambda (c Cert) (Cert_rec (lambda (_ Cert) Obs) (lambda ((o Obs) (b Bool)) o) c)))
 
-; 言語の宣誓(Sat)とプログラムの宣誓(Solves)を合わせると、実機の上で課題が解けている:
+; 言語の証明(Sat)と解答の証明(Solves)を合わせると、実機の上で課題が解けている:
 ;   ∀ 入力. コンパイル結果を steps (fuel 入力) main 入力 ステップ走らせた実機の観測は task を満たす。
 ; task は入力ごとの観測についての命題なので、どんな命題でも観測の等式で書き換えられる。
 (def machine_solves

@@ -1,8 +1,8 @@
 ; ============================================================================
-;  codicil/proof.af ── Codicil の宣誓
+;  codicil/proof.af ── Codicil の証明
 ;
-;    satisfaction  Codicil → Notary の翻訳が意味を保つこと(SIM)と、Notary の宣誓
-;                  notary.satisfaction をつないで、Codicil → RISC の宣誓にする
+;    satisfaction  Codicil → Notary の翻訳が意味を保つこと(SIM)と、Notary の証明
+;                  notary.satisfaction をつないで、Codicil → RISC の正しさの証明にする
 ;    complete      Minsky 機械の埋め込み(while 1 周 = Minsky 1 歩)
 ; ============================================================================
 
@@ -696,9 +696,9 @@
           f))
       c)))
 ; ============================================================================
-;  codicil/parts/2_sat.af ── Codicil の宣誓 satisfaction の組み立て
+;  codicil/parts/2_sat.af ── Codicil の証明 satisfaction の組み立て
 ;
-;  翻訳の正しさ(SIM)と置き終わり位置(CEND)を仮定として受け取り、Notary の宣誓
+;  翻訳の正しさ(SIM)と置き終わり位置(CEND)を仮定として受け取り、Notary の証明
 ;  notary.satisfaction を引用して、Codicil → RISC の正準命題 Sat を作る。
 ;
 ;    steps n p 入力  = notary.steps (sat_m n p 入力) (tr p O) 入力
@@ -706,7 +706,7 @@
 ;
 ;  観測: Notary を cst 歩走らせた状態は SIM により Codicil の結果と対応する。続行中なら文番号は
 ;        プログラムの末尾(範囲外 = shalt)なので 1 歩で止まり、止まった状態は何歩走らせても変わらない。
-;  進行: n ≤ sat_m(sat_prog)と、Notary の宣誓の進行 sat_m ≤ notary.steps をつなぐ。
+;  進行: n ≤ sat_m(sat_prog)と、Notary の証明の進行 sat_m ≤ notary.steps をつなぐ。
 ; ============================================================================
 
 ; ============================================================================
@@ -1068,7 +1068,7 @@
         (sim p n O (tr p O) (lambda (_ Nat) O) inp nil (sat_at0 (tr p O)))))))
 
 ; ============================================================================
-;  ⑦-4 宣誓の組み立て: Notary の宣誓から観測と進行を取り出してつなぐ
+;  ⑦-4 証明の組み立て: Notary の証明から観測と進行を取り出してつなぐ
 ; ============================================================================
 (def sat_cprog (-> Cert Bool) (lambda (c Cert) (Cert_rec (lambda (_ Cert) Bool) (lambda ((o Obs) (b Bool)) b) c)))
 
@@ -1101,12 +1101,12 @@
             (notary.satisfaction (sat_m n p inp) (tr p O) inp)))))))
 
 ; ============================================================================
-;  ⑦ 宣誓: satisfaction ── 翻訳の正しさ(sim)と Notary の宣誓をつなぐ
+;  ⑦ 証明: satisfaction ── 翻訳の正しさ(sim)と Notary の証明をつなぐ
 ; ============================================================================
 (def satisfaction (Sat Cm compiler spec steps) (sat_from_sim sim cend_len))
 
 ; ============================================================================
-;  ⑨ 完全性: Minsky 機械の埋め込み(embed)と宣誓 complete
+;  ⑨ 完全性: Minsky 機械の埋め込み(embed)と証明 complete
 ;
 ;  cfuel p n = n。while の 1 周 = Minsky 1 歩なので、fuel はそのまま歩数。
 ;
@@ -1450,7 +1450,7 @@
       n)))
 
 ; ============================================================================
-;  宣誓: complete(全変数 0・空入力 = Minsky の cinit)
+;  証明: complete(全変数 0・空入力 = Minsky の cinit)
 ; ============================================================================
 (def cfuel (-> CP (-> Nat Nat)) (lambda ((p CP) (n Nat)) n))
 
