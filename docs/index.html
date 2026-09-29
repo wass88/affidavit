@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Affidavit — a language must prove itself before any program runs</title>
+<meta name="description" content="Affidavit is an esoteric programming language in which every language must file machine-checked proofs about its own compiler before a single program may run.">
+<style>
+  :root {
+    --paper: #f7f3ea;
+    --paper-2: #efe8d8;
+    --ink: #1d1b17;
+    --muted: #6b6456;
+    --rule: #cfc5ae;
+    --seal: #8c1c13;
+    --ok: #2f6b3a;
+    --code-bg: #1f1d19;
+    --code-ink: #ece6d6;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+    --mono: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--paper); }
+  body {
+    margin: 0; color: var(--ink); font-family: var(--serif); font-size: 19px; line-height: 1.62;
+    background:
+      linear-gradient(90deg, transparent 0, transparent 79px, rgba(140,28,19,.18) 80px, transparent 81px),
+      var(--paper);
+  }
+  main { max-width: 860px; margin: 0 auto; padding: 0 28px 96px 110px; }
+  a { color: var(--seal); }
+  header.hero { padding: 88px 0 40px; border-bottom: 1px solid var(--rule); position: relative; }
+  .kicker { font-family: var(--mono); font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  h1 { font-size: 64px; line-height: 1.02; margin: 14px 0 18px; letter-spacing: -.01em; font-weight: 600; }
+  .lede { font-size: 24px; line-height: 1.45; max-width: 640px; margin: 0; }
+  .seal {
+    position: absolute; right: 0; top: 76px; width: 128px; height: 128px; border-radius: 50%;
+    border: 3px double var(--seal); color: var(--seal); display: grid; place-items: center; text-align: center;
+    font-family: var(--mono); font-size: 11px; letter-spacing: .12em; line-height: 1.5; transform: rotate(-9deg);
+    opacity: .85;
+  }
+  .seal b { display: block; font-size: 22px; letter-spacing: .04em; font-family: var(--serif); }
+  h2 {
+    font-size: 30px; margin: 64px 0 14px; font-weight: 600; display: flex; gap: 14px; align-items: baseline;
+  }
+  h2 .n { font-family: var(--mono); font-size: 14px; color: var(--seal); letter-spacing: .08em; }
+  h3 { font-size: 21px; margin: 32px 0 8px; }
+  p { margin: 0 0 16px; }
+  .muted { color: var(--muted); }
+  ol.oath { counter-reset: oath; list-style: none; padding: 0; margin: 22px 0; border-top: 1px solid var(--rule); }
+  ol.oath li {
+    counter-increment: oath; padding: 12px 0 12px 56px; border-bottom: 1px solid var(--rule); position: relative;
+  }
+  ol.oath li::before {
+    content: counter(oath, upper-roman) "."; position: absolute; left: 0; top: 12px; width: 44px;
+    font-family: var(--mono); font-size: 14px; color: var(--seal); text-align: right;
+  }
+  ol.oath code { font-size: 15px; }
+  code { font-family: var(--mono); font-size: .86em; background: var(--paper-2); padding: 1px 5px; border-radius: 3px; }
+  pre {
+    font-family: var(--mono); font-size: 14px; line-height: 1.55; background: var(--code-bg); color: var(--code-ink);
+    padding: 18px 20px; border-radius: 6px; overflow-x: auto; margin: 16px 0 22px;
+  }
+  pre code { background: none; padding: 0; font-size: inherit; color: inherit; }
+  pre .p { color: #9a917d; }
+  pre .ok { color: #8fcf97; }
+  pre .no { color: #ff8f7f; font-weight: 600; }
+  pre .c { color: #9a917d; font-style: italic; }
+  .verdicts { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin: 20px 0; }
+  .verdict { border: 1px solid var(--rule); background: #fbf8f1; border-radius: 6px; padding: 18px 20px; }
+  .verdict h3 { margin: 0 0 6px; font-size: 18px; }
+  .verdict.accept h3 { color: var(--ok); }
+  .verdict.reject h3 { color: var(--seal); }
+  .verdict p { font-size: 16px; margin: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 16px 0 24px; font-size: 16.5px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-family: var(--mono); font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+  td:first-child { white-space: nowrap; }
+  .formula {
+    font-family: var(--mono); font-size: 15px; border-left: 3px solid var(--seal); background: #fbf8f1;
+    padding: 14px 18px; margin: 16px 0 20px; white-space: pre; overflow-x: auto;
+  }
+  .stats { display: flex; gap: 0; border: 1px solid var(--rule); border-radius: 6px; margin: 26px 0; background: #fbf8f1; }
+  .stat { flex: 1; padding: 16px 18px; border-right: 1px solid var(--rule); }
+  .stat:last-child { border-right: 0; }
+  .stat b { display: block; font-size: 30px; line-height: 1.1; font-weight: 600; }
+  .stat span { font-family: var(--mono); font-size: 12px; letter-spacing: .06em; color: var(--muted); text-transform: uppercase; }
+  footer { margin-top: 72px; padding-top: 20px; border-top: 1px solid var(--rule); font-size: 15px; color: var(--muted); }
+  @media (max-width: 760px) {
+    body { background: var(--paper); font-size: 17px; }
+    main { padding: 0 20px 72px; }
+    h1 { font-size: 44px; }
+    .lede { font-size: 20px; }
+    .seal { display: none; }
+    .verdicts { grid-template-columns: 1fr; }
+    .stats { flex-wrap: wrap; }
+    .stat { flex: 1 1 45%; border-bottom: 1px solid var(--rule); }
+  }
+</style>
+</head>
+<body>
+<main>
+
+<header class="hero">
+  <div class="kicker">An esoteric programming language</div>
+  <h1>Affidavit</h1>
+  <p class="lede">Execution is not a right. Before a single program may run, its language must swear, in machine-checked proofs, that its compiler tells the truth.</p>
+  <div class="seal"><div>SWORN<b>✓</b>CHECKED</div></div>
+</header>
+
+<h2><span class="n">§1</span>There is no language here</h2>
+<p>Every language asks you to trust it. You write a program, a compiler turns it into machine code, and you hope the two mean the same thing. Affidavit does not accept that hope.</p>
+<p>Affidavit ships without a language to write programs in. You bring your own, and you file an affidavit about it. The runner accepts a program only when the loaded files contain all six of these:</p>
+<ol class="oath">
+  <li>the <b>syntax</b> of your language, as an inductive type (<code>Src</code>);</li>
+  <li>its <b>meaning</b>, an interpreter that may not mention the machine (<code>spec</code>);</li>
+  <li>a <b>compiler</b> into a fixed RISC machine you do not get to choose (<code>compiler</code>);</li>
+  <li>a <b>proof</b> that the compiled code behaves exactly as the meaning says, for every program, input and step count (<code>satisfaction</code>);</li>
+  <li>a <b>translation</b> of an arbitrary Minsky machine into your language (<code>embed</code>);</li>
+  <li>a <b>proof</b> that the translation reproduces every Minsky machine, so your language is Turing complete (<code>complete</code>).</li>
+</ol>
+<p>A small proof kernel checks every definition and every proof on every run. You may not declare axioms, you may not redefine what must be proven, and you may not choose your own target machine. If one statement is false, <code>main</code> never runs.</p>
+
+<h2><span class="n">§2</span>Two verdicts</h2>
+<div class="verdicts">
+  <div class="verdict accept">
+    <h3>Accepted</h3>
+    <p>The bundled language, Notary, files its affidavit. The kernel checks 47 theorems, and FizzBuzz runs.</p>
+  </div>
+  <div class="verdict reject">
+    <h3>Rejected</h3>
+    <p>A copy of Notary whose compiler differs by one word, turning subtraction into addition, files the same affidavit. The kernel finds the lie.</p>
+  </div>
+</div>
+<pre><code><span class="p">$</span> affidavit verify lang/notary.lang.af examples/hello.prog.af
+<span class="ok">✓</span> loaded: the kernel type-checked every definition (every proof in these files is valid)
+reserved words:
+  <span class="ok">✓</span> main         the program, written in your language
+  <span class="ok">✓</span> spec         the meaning of your language (Nat -> Src -> List -> Obs, machine-free)
+  <span class="ok">✓</span> compiler     your syntax -> RProg (the fixed RISC machine)
+  <span class="ok">✓</span> embed        the fixed Minsky machine CP -> your language
+  <span class="ok">✓</span> satisfaction proof of Sat Src compiler spec _
+  <span class="ok">✓</span> complete     proof of Complete Src embed spec _
+  -> may run
+
+<span class="p">$</span> printf 27 | affidavit examples/perjury.lang.af examples/digitsum.prog.af
+<span class="no">REJECTED: a sworn statement failed the kernel check. main was not run.</span>
+examples/perjury.lang.af: def `exec_op`: type mismatch …</code></pre>
+<p>Every other demo shows what Affidavit lets you do. The perjury shows what it will never let you do, and that refusal is the heart of the language.</p>
+
+<h2><span class="n">§3</span>Notary, the bundled language</h2>
+<p>Notary is a small but real language: variables, arrays, arithmetic, <code>goto</code> and byte I/O. Its compiler does real work. It expands each statement into a variable-length block of RISC instructions, evaluates expressions in temporary registers, and resolves jump targets through an address table computed in a second pass. All of that is proven.</p>
+<div class="stats">
+  <div class="stat"><b>1,771</b><span>lines of affidavit</span></div>
+  <div class="stat"><b>47</b><span>checked theorems</span></div>
+  <div class="stat"><b>14</b><span>RISC instructions</span></div>
+  <div class="stat"><b>0</b><span>axioms</span></div>
+</div>
+<p>A program is a list of numbered statements. Here is <code>cat</code>:</p>
+<pre><code>(def main Pg
+  (pcons (sgetc 0)                  <span class="c">; 0: c := next input byte</span>
+  (pcons (sjz (evar 0) 4)           <span class="c">; 1: stop at the end of input</span>
+  (pcons (sputc (evar 0))           <span class="c">; 2: print c</span>
+  (pcons (sjmp 0)                   <span class="c">; 3: again</span>
+  (pcons shalt pnil))))))           <span class="c">; 4</span></code></pre>
+<p>The examples include FizzBuzz, a sieve of Eratosthenes, string reversal with arrays, and a Brainfuck interpreter written in Notary. That last one runs Hello World in Brainfuck, on an interpreter compiled by a compiler proven correct, on a machine the kernel models instruction by instruction:</p>
+<pre><code><span class="p">$</span> printf '++++++++[>++++[>++>+++>+++>+&lt;&lt;&lt;&lt;-]>+>+>->>+[&lt;]&lt;-]>>.>---.+++++++..+++.>>.&lt;-.&lt;.+++.------.--------.>>+.>++.!' \
+    | affidavit lang/notary.lang.af examples/bf.prog.af
+Hello World!</code></pre>
+
+<h2><span class="n">§4</span>What exactly is sworn</h2>
+<p>You never write the propositions. The framework fixes them, and the runner compares your types with them up to definitional equality.</p>
+<h3>Satisfaction: observation and progress</h3>
+<div class="formula">∀ n p inp.
+  cert (robs (run (steps n p inp) (compiler p) (rinit_in inp)))
+       (n ≤ steps n p inp)
+  = cert (spec n p inp) true</div>
+<p>After the number of machine steps the author chooses, the compiled program shows exactly the source's observation, meaning its output tape and whether it has halted. The same equation forces <code>n ≤ steps n p inp</code>. Because of that progress condition, when the machine halts the source halts with the same output. When it does not halt, everything printed so far is a prefix of what the source prints.</p>
+<h3>Completeness: every Minsky machine, every step</h3>
+<div class="formula">∀ p n.  spec (cfuel p n) (embed p) nil  =  cobs (crun n p cinit)</div>
+<p>For every two-counter Minsky machine program (extended with an instruction that prints counter A) and every number of steps from the all-zero state, your translation, run under your meaning, prints the same numbers and halts at the same point.</p>
+<h3>What is not claimed</h3>
+<p><code>spec</code> may not reach the machine's definitions or the compiler; the runner walks everything it depends on. That is a rule about names, not a theorem about meanings. You could still write your own RISC interpreter under new names and call it your meaning. The kernel would then check that the compiled code agrees with that interpreter, and that statement would still be true.</p>
+
+<h2><span class="n">§5</span>What you must trust</h2>
+<table>
+  <tr><th>Component</th><th>Role</th></tr>
+  <tr><td>Proof kernel</td><td>A small fragment of the Calculus of Inductive Constructions: inductive types, recursors, equality, reduction and type checking.</td></tr>
+  <tr><td>RISC machine</td><td>Fourteen instructions, modelled one for one inside the kernel. A value that would exceed 2<sup>63</sup> stops the machine instead of wrapping, and a program whose constants do not fit is refused before it runs.</td></tr>
+  <tr><td>Everything else</td><td>Notary, its meaning, its compiler and both proofs are user files, checked on every load.</td></tr>
+</table>
+<p class="muted">A run takes a few seconds, because every proof is checked again each time. If FizzBuzz takes longer than you expect, remember what those seconds are: a proof, checked again, on your behalf.</p>
+
+<footer>
+  Affidavit — an entry to the 2026 Obfuscated Programming Language Design Contest. MIT License.
+</footer>
+
+</main>
+</body>
+</html>
