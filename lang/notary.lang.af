@@ -1,0 +1,1065 @@
+; ============================================================================
+;  notary.lang.af ── Notary: 変数・四則演算・goto・バイト入出力を持つ実用言語
+;
+;  プログラムは文の列。文の番号(0 始まり)がジャンプ先になる。
+;
+;    (sset v e)   変数 v := e
+;    (sjz e l)    e = 0 なら文 l へ、そうでなければ次へ
+;    (sjmp l)     文 l へ
+;    (sgetc v)    変数 v := 入力の次のバイト(尽きていたら 0)
+;    (sputc e)    e をバイトとして出力
+;    (shalt)      停止(範囲外の文番号も停止)
+;
+;    式: (enum n) (evar v) (ebin op e1 e2)、op は oadd osub(0 で止まる) omul odiv omod
+;        (0 で割ると商 0・剰余は被除数)
+;
+;  このファイルが宣誓するもの:
+;    spec          Notary の意味(RISC を一切参照しない構造的インタプリタ)
+;    compiler      文ごとに可変長の RISC ブロックへ展開。式は一時レジスタ r1, r2, … で評価し、
+;                  変数はメモリに置く。ジャンプ先は番地表(2 パス)で RISC 番地へ変換する。
+;    satisfaction  ∀ n p 入力. コンパイル結果を steps n p 入力 ステップ走らせた観測 = spec
+;    embed         Minsky 機械 → Notary(カウンタ A, B を変数 0, 1 に置く)
+;    complete      ∀ Minsky プログラム・歩数. Notary 上で同じ出力と停止を再現
+; ============================================================================
+
+; ============================================================================
+;  ① 構文
+; ============================================================================
+(inductive Op 0 (oadd) (osub) (omul) (odiv) (omod))
+(inductive Ex 0 (enum (n Nat)) (evar (v Nat)) (ebin (o Op) (x Ex) (y Ex)))
+(inductive St 0
+  (sset (v Nat) (e Ex))
+  (sjz (e Ex) (l Nat))
+  (sjmp (l Nat))
+  (sgetc (v Nat))
+  (sputc (e Ex))
+  (shalt))
+(inductive Pg 0 (pnil) (pcons (s St) (rest Pg)))
+
+; ============================================================================
+;  ② 意味(spec)。std.lang の道具だけで書く。
+; ============================================================================
+(def opf (-> Op (-> Nat (-> Nat Nat)))
+  (lambda ((o Op) (x Nat) (y Nat))
+    (Op_rec (lambda (_ Op) Nat) (plus x y) (monus x y) (times x y) (div x y) (mod x y) o)))
+
+(def eval (-> Ex (-> (-> Nat Nat) Nat))
+  (lambda ((e Ex) (V (-> Nat Nat)))
+    (Ex_rec (lambda (_ Ex) Nat)
+      (lambda (n Nat) n)
+      (lambda (v Nat) (get V v))
+      (lambda ((o Op) (x Ex) (y Ex) (ix Nat) (iy Nat)) (opf o ix iy))
+      e)))
+
+; 文番号 pc の文(範囲外は shalt)
+(def sfetch (-> Pg (-> Nat St))
+  (lambda (p Pg)
+    (Pg_rec (lambda (_ Pg) (-> Nat St))
+      (lambda (pc Nat) shalt)
+      (lambda ((s St) (r Pg) (ih (-> Nat St)))
+        (lambda (pc Nat) (Nat_rec (lambda (_ Nat) St) s (lambda ((k Nat) (_ St)) (ih k)) pc)))
+      p)))
+
+; 状態: 変数・文番号・入力・出力(新しい順)・停止
+(inductive SS 0 (ss (vars (-> Nat Nat)) (pc Nat) (inp List) (out List) (h Bool)))
+
+; 文 s を 1 つ実行
+(def sexec1 (-> (-> Nat Nat) (-> Nat (-> List (-> List (-> St SS)))))
+  (lambda ((V (-> Nat Nat)) (pc Nat) (inp List) (out List) (s St))
+    (St_rec (lambda (_ St) SS)
+      (lambda ((v Nat) (e Ex)) (ss (upd V v (eval e V)) (S pc) inp out false))
+      (lambda ((e Ex) (l Nat)) (ss V (Bool_rec (lambda (_ Bool) Nat) l (S pc) (eqb (eval e V) O)) inp out false))
+      (lambda (l Nat) (ss V l inp out false))
+      (lambda (v Nat) (ss (upd V v (head inp)) (S pc) (rtl inp) out false))
+      (lambda (e Ex) (ss V (S pc) inp (cons (eval e V) out) false))
+      (ss V pc inp out true)
+      s)))
+
+(def nstep (-> Pg (-> SS SS))
+  (lambda ((p Pg) (x SS))
+    (SS_rec (lambda (_ SS) SS)
+      (lambda ((V (-> Nat Nat)) (pc Nat) (inp List) (out List) (h Bool))
+        (Bool_rec (lambda (_ Bool) SS) (ss V pc inp out true) (sexec1 V pc inp out (sfetch p pc)) h))
+      x)))
+
+(def nrun (-> Nat (-> Pg (-> SS SS)))
+  (lambda (n Nat)
+    (Nat_rec (lambda (_ Nat) (-> Pg (-> SS SS)))
+      (lambda ((p Pg) (x SS)) x)
+      (lambda ((k Nat) (ih (-> Pg (-> SS SS)))) (lambda ((p Pg) (x SS)) (ih p (nstep p x))))
+      n)))
+
+(def sinit (-> List SS) (lambda (inp List) (ss (lambda (_ Nat) O) O inp nil false)))
+(def sobs (-> SS Obs)
+  (lambda (x SS) (SS_rec (lambda (_ SS) Obs)
+    (lambda ((V (-> Nat Nat)) (pc Nat) (inp List) (out List) (h Bool)) (obs out h)) x)))
+
+(def spec (-> Nat (-> Pg (-> List Obs)))
+  (lambda ((n Nat) (p Pg) (inp List)) (sobs (nrun n p (sinit inp)))))
+
+; ============================================================================
+;  ③ コンパイラ
+;
+;  式 e を一時レジスタ k に計算するコード ecode e k(r0..r(k-1) は壊さない):
+;    enum n  → RSet k n
+;    evar v  → RSet k v ; RLd k k
+;    ebin    → ecode x k ++ ecode y (k+1) ++ (op k k (k+1))
+;  文のブロック(r0 = 番地、r1 = 値):
+;    sset v e  → ecode e 1 ++ RSet 0 v ; RSt 0 1
+;    sjz e l   → ecode e 1 ++ RJz 1 (addr l)
+;    sjmp l    → RJmp (addr l)
+;    sgetc v   → RIn 1 ; RSet 0 v ; RSt 0 1
+;    sputc e   → ecode e 1 ++ ROut 1
+;    shalt     → RHlt
+;  addr l = 文 0..l-1 のブロック長の和(範囲外の文は長さ 1 の RHlt とみなす)。
+; ============================================================================
+(def mkop (-> Op (-> Nat RI))
+  (lambda ((o Op) (k Nat))
+    (Op_rec (lambda (_ Op) RI) (RAdd k k (S k)) (RSub k k (S k)) (RMul k k (S k)) (RDiv k k (S k)) (RMod k k (S k)) o)))
+
+(def ecode (-> Ex (-> Nat RProg))
+  (lambda (e Ex)
+    (Ex_rec (lambda (_ Ex) (-> Nat RProg))
+      (lambda (n Nat) (lambda (k Nat) (rcons (RSet k n) rnil)))
+      (lambda (v Nat) (lambda (k Nat) (rcons (RSet k v) (rcons (RLd k k) rnil))))
+      (lambda ((o Op) (x Ex) (y Ex) (cx (-> Nat RProg)) (cy (-> Nat RProg)))
+        (lambda (k Nat) (rapp (cx k) (rapp (cy (S k)) (rcons (mkop o k) rnil)))))
+      e)))
+
+(def elen (-> Ex Nat)
+  (lambda (e Ex)
+    (Ex_rec (lambda (_ Ex) Nat)
+      (lambda (n Nat) (S O))
+      (lambda (v Nat) (S (S O)))
+      (lambda ((o Op) (x Ex) (y Ex) (lx Nat) (ly Nat)) (S (plus ly lx)))
+      e)))
+
+(def blen (-> St Nat)
+  (lambda (s St)
+    (St_rec (lambda (_ St) Nat)
+      (lambda ((v Nat) (e Ex)) (S (S (elen e))))
+      (lambda ((e Ex) (l Nat)) (S (elen e)))
+      (lambda (l Nat) (S O))
+      (lambda (v Nat) (S (S (S O))))
+      (lambda (e Ex) (S (elen e)))
+      (S O)
+      s)))
+
+; 文 l の RISC 番地
+(def addr (-> Pg (-> Nat Nat))
+  (lambda ((p Pg) (l Nat))
+    (Nat_rec (lambda (_ Nat) Nat) O (lambda ((k Nat) (acc Nat)) (plus (blen (sfetch p k)) acc)) l)))
+
+(def bcode (-> Pg (-> St RProg))
+  (lambda ((P Pg) (s St))
+    (St_rec (lambda (_ St) RProg)
+      (lambda ((v Nat) (e Ex)) (rapp (ecode e (S O)) (rcons (RSet O v) (rcons (RSt O (S O)) rnil))))
+      (lambda ((e Ex) (l Nat)) (rapp (ecode e (S O)) (rcons (RJz (S O) (addr P l)) rnil)))
+      (lambda (l Nat) (rcons (RJmp (addr P l)) rnil))
+      (lambda (v Nat) (rcons (RIn (S O)) (rcons (RSet O v) (rcons (RSt O (S O)) rnil))))
+      (lambda (e Ex) (rapp (ecode e (S O)) (rcons (ROut (S O)) rnil)))
+      (rcons RHlt rnil)
+      s)))
+
+; 全体 P の番地表を使って、文の列 q を順にブロックへ
+(def compAux (-> Pg (-> Pg RProg))
+  (lambda ((P Pg) (q Pg))
+    (Pg_rec (lambda (_ Pg) RProg) rnil (lambda ((s St) (r Pg) (ih RProg)) (rapp (bcode P s) ih)) q)))
+
+(def compiler (-> Pg RProg) (lambda (p Pg) (compAux p p)))
+
+; ============================================================================
+;  ④ 式の補題
+; ============================================================================
+
+; 演算命令 1 つの効果
+(def exec_op
+  (forall (o Op) (forall (k Nat) (forall (R (-> Nat Nat)) (forall (M (-> Nat Nat)) (forall (a Nat) (forall (I List) (forall (Ot List)
+    (Eq RState (exec1 R M a I Ot (mkop o k)) (st (upd R k (opf o (get R k) (get R (S k)))) M (S a) I Ot false)))))))))
+  (lambda ((o Op) (k Nat) (R (-> Nat Nat)) (M (-> Nat Nat)) (a Nat) (I List) (Ot List))
+    (Op_rec
+      (lambda (o Op) (Eq RState (exec1 R M a I Ot (mkop o k)) (st (upd R k (opf o (get R k) (get R (S k)))) M (S a) I Ot false)))
+      (refl RState (st (upd R k (plus (get R k) (get R (S k)))) M (S a) I Ot false))
+      (refl RState (st (upd R k (monus (get R k) (get R (S k)))) M (S a) I Ot false))
+      (refl RState (st (upd R k (times (get R k) (get R (S k)))) M (S a) I Ot false))
+      (refl RState (st (upd R k (div (get R k) (get R (S k)))) M (S a) I Ot false))
+      (refl RState (st (upd R k (mod (get R k) (get R (S k)))) M (S a) I Ot false))
+      o)))
+
+(def lin_op (forall (o Op) (forall (k Nat) (Eq Bool (linearP (rcons (mkop o k) rnil)) true)))
+  (lambda ((o Op) (k Nat))
+    (Op_rec (lambda (o Op) (Eq Bool (linearP (rcons (mkop o k) rnil)) true))
+      (refl Bool true) (refl Bool true) (refl Bool true) (refl Bool true) (refl Bool true)
+      o)))
+
+(def lin_ecode (forall (e Ex) (forall (k Nat) (Eq Bool (linearP (ecode e k)) true)))
+  (lambda (e Ex)
+    (Ex_rec
+      (lambda (e Ex) (forall (k Nat) (Eq Bool (linearP (ecode e k)) true)))
+      (lambda ((n Nat) (k Nat)) (refl Bool true))
+      (lambda ((v Nat) (k Nat)) (refl Bool true))
+      (lambda ((o Op) (x Ex) (y Ex)
+               (ihx (forall (k Nat) (Eq Bool (linearP (ecode x k)) true)))
+               (ihy (forall (k Nat) (Eq Bool (linearP (ecode y k)) true))))
+        (lambda (k Nat)
+          (linearP_app (ecode x k) (rapp (ecode y (S k)) (rcons (mkop o k) rnil)) (ihx k)
+            (linearP_app (ecode y (S k)) (rcons (mkop o k) rnil) (ihy (S k)) (lin_op o k)))))
+      e)))
+
+(def len_ecode (forall (e Ex) (forall (k Nat) (Eq Nat (lenR (ecode e k)) (elen e))))
+  (lambda (e Ex)
+    (Ex_rec
+      (lambda (e Ex) (forall (k Nat) (Eq Nat (lenR (ecode e k)) (elen e))))
+      (lambda ((n Nat) (k Nat)) (refl Nat (S O)))
+      (lambda ((v Nat) (k Nat)) (refl Nat (S (S O))))
+      (lambda ((o Op) (x Ex) (y Ex)
+               (ihx (forall (k Nat) (Eq Nat (lenR (ecode x k)) (elen x))))
+               (ihy (forall (k Nat) (Eq Nat (lenR (ecode y k)) (elen y)))))
+        (lambda (k Nat)
+          ; lenR (cx ++ (cy ++ [op])) = lx + (ly + 1) = S (ly + lx)
+          (trans Nat
+            (lenR (rapp (ecode x k) (rapp (ecode y (S k)) (rcons (mkop o k) rnil))))
+            (plus (lenR (ecode x k)) (plus (lenR (ecode y (S k))) (S O)))
+            (S (plus (elen y) (elen x)))
+            (trans Nat
+              (lenR (rapp (ecode x k) (rapp (ecode y (S k)) (rcons (mkop o k) rnil))))
+              (plus (lenR (ecode x k)) (lenR (rapp (ecode y (S k)) (rcons (mkop o k) rnil))))
+              (plus (lenR (ecode x k)) (plus (lenR (ecode y (S k))) (S O)))
+              (lenR_rapp (ecode x k) (rapp (ecode y (S k)) (rcons (mkop o k) rnil)))
+              (cong Nat Nat (lambda (z Nat) (plus (lenR (ecode x k)) z))
+                (lenR (rapp (ecode y (S k)) (rcons (mkop o k) rnil))) (plus (lenR (ecode y (S k))) (S O))
+                (lenR_rapp (ecode y (S k)) (rcons (mkop o k) rnil))))
+            (trans Nat
+              (plus (lenR (ecode x k)) (plus (lenR (ecode y (S k))) (S O)))
+              (plus (elen x) (plus (elen y) (S O)))
+              (S (plus (elen y) (elen x)))
+              (trans Nat
+                (plus (lenR (ecode x k)) (plus (lenR (ecode y (S k))) (S O)))
+                (plus (elen x) (plus (lenR (ecode y (S k))) (S O)))
+                (plus (elen x) (plus (elen y) (S O)))
+                (cong Nat Nat (lambda (z Nat) (plus z (plus (lenR (ecode y (S k))) (S O)))) (lenR (ecode x k)) (elen x) (ihx k))
+                (cong Nat Nat (lambda (z Nat) (plus (elen x) (plus z (S O)))) (lenR (ecode y (S k))) (elen y) (ihy (S k))))
+              (trans Nat
+                (plus (elen x) (plus (elen y) (S O)))
+                (plus (elen x) (S (elen y)))
+                (S (plus (elen y) (elen x)))
+                (cong Nat Nat (lambda (z Nat) (plus (elen x) z)) (plus (elen y) (S O)) (S (elen y)) (plus_1r (elen y)))
+                (trans Nat
+                  (plus (elen x) (S (elen y)))
+                  (S (plus (elen x) (elen y)))
+                  (S (plus (elen y) (elen x)))
+                  (plus_n_S (elen x) (elen y))
+                  (cong Nat Nat (lambda (z Nat) (S z)) (plus (elen x) (elen y)) (plus (elen y) (elen x)) (plus_comm (elen x) (elen y)))))))))
+      e)))
+
+; 式コード実行後のレジスタ(コードをそのまま写した定義)
+(def eregs (-> (-> Nat Nat) (-> Ex (-> Nat (-> (-> Nat Nat) (-> Nat Nat)))))
+  (lambda ((M (-> Nat Nat)) (e Ex))
+    (Ex_rec (lambda (_ Ex) (-> Nat (-> (-> Nat Nat) (-> Nat Nat))))
+      (lambda (n Nat) (lambda ((k Nat) (R (-> Nat Nat))) (upd R k n)))
+      (lambda (v Nat) (lambda ((k Nat) (R (-> Nat Nat))) (upd (upd R k v) k (get M (get (upd R k v) k)))))
+      (lambda ((o Op) (x Ex) (y Ex)
+               (fx (-> Nat (-> (-> Nat Nat) (-> Nat Nat))))
+               (fy (-> Nat (-> (-> Nat Nat) (-> Nat Nat)))))
+        (lambda ((k Nat) (R (-> Nat Nat)))
+          (upd (fy (S k) (fx k R)) k (opf o (get (fy (S k) (fx k R)) k) (get (fy (S k) (fx k R)) (S k))))))
+      e)))
+
+; E1: 式コードの構造的実行 = レジスタが eregs に、pc が elen だけ進む(メモリ・入出力は不変)
+(def ecode_run
+  (forall (M (-> Nat Nat)) (forall (I List) (forall (Ot List) (forall (e Ex) (forall (k Nat) (forall (R (-> Nat Nat)) (forall (a Nat)
+    (Eq RState (srun (ecode e k) (st R M a I Ot false)) (st (eregs M e k R) M (plus (elen e) a) I Ot false)))))))))
+  (lambda ((M (-> Nat Nat)) (I List) (Ot List) (e Ex))
+    (Ex_rec
+      (lambda (e Ex) (forall (k Nat) (forall (R (-> Nat Nat)) (forall (a Nat)
+        (Eq RState (srun (ecode e k) (st R M a I Ot false)) (st (eregs M e k R) M (plus (elen e) a) I Ot false))))))
+      (lambda ((n Nat) (k Nat) (R (-> Nat Nat)) (a Nat)) (refl RState (st (upd R k n) M (S a) I Ot false)))
+      (lambda ((v Nat) (k Nat) (R (-> Nat Nat)) (a Nat))
+        (refl RState (st (upd (upd R k v) k (get M (get (upd R k v) k))) M (S (S a)) I Ot false)))
+      (lambda ((o Op) (x Ex) (y Ex)
+               (ihx (forall (k Nat) (forall (R (-> Nat Nat)) (forall (a Nat)
+                      (Eq RState (srun (ecode x k) (st R M a I Ot false)) (st (eregs M x k R) M (plus (elen x) a) I Ot false))))))
+               (ihy (forall (k Nat) (forall (R (-> Nat Nat)) (forall (a Nat)
+                      (Eq RState (srun (ecode y k) (st R M a I Ot false)) (st (eregs M y k R) M (plus (elen y) a) I Ot false)))))))
+        (lambda ((k Nat) (R (-> Nat Nat)) (a Nat))
+          (trans RState
+            (srun (rapp (ecode x k) (rapp (ecode y (S k)) (rcons (mkop o k) rnil))) (st R M a I Ot false))
+            (srun (rapp (ecode y (S k)) (rcons (mkop o k) rnil)) (st (eregs M x k R) M (plus (elen x) a) I Ot false))
+            (st (eregs M (ebin o x y) k R) M (plus (elen (ebin o x y)) a) I Ot false)
+            (trans RState
+              (srun (rapp (ecode x k) (rapp (ecode y (S k)) (rcons (mkop o k) rnil))) (st R M a I Ot false))
+              (srun (rapp (ecode y (S k)) (rcons (mkop o k) rnil)) (srun (ecode x k) (st R M a I Ot false)))
+              (srun (rapp (ecode y (S k)) (rcons (mkop o k) rnil)) (st (eregs M x k R) M (plus (elen x) a) I Ot false))
+              (srun_app (ecode x k) (rapp (ecode y (S k)) (rcons (mkop o k) rnil)) (st R M a I Ot false))
+              (cong RState RState (lambda (z RState) (srun (rapp (ecode y (S k)) (rcons (mkop o k) rnil)) z))
+                (srun (ecode x k) (st R M a I Ot false)) (st (eregs M x k R) M (plus (elen x) a) I Ot false)
+                (ihx k R a)))
+            (trans RState
+              (srun (rapp (ecode y (S k)) (rcons (mkop o k) rnil)) (st (eregs M x k R) M (plus (elen x) a) I Ot false))
+              (srun (rcons (mkop o k) rnil) (st (eregs M y (S k) (eregs M x k R)) M (plus (elen y) (plus (elen x) a)) I Ot false))
+              (st (eregs M (ebin o x y) k R) M (plus (elen (ebin o x y)) a) I Ot false)
+              (trans RState
+                (srun (rapp (ecode y (S k)) (rcons (mkop o k) rnil)) (st (eregs M x k R) M (plus (elen x) a) I Ot false))
+                (srun (rcons (mkop o k) rnil) (srun (ecode y (S k)) (st (eregs M x k R) M (plus (elen x) a) I Ot false)))
+                (srun (rcons (mkop o k) rnil) (st (eregs M y (S k) (eregs M x k R)) M (plus (elen y) (plus (elen x) a)) I Ot false))
+                (srun_app (ecode y (S k)) (rcons (mkop o k) rnil) (st (eregs M x k R) M (plus (elen x) a) I Ot false))
+                (cong RState RState (lambda (z RState) (srun (rcons (mkop o k) rnil) z))
+                  (srun (ecode y (S k)) (st (eregs M x k R) M (plus (elen x) a) I Ot false))
+                  (st (eregs M y (S k) (eregs M x k R)) M (plus (elen y) (plus (elen x) a)) I Ot false)
+                  (ihy (S k) (eregs M x k R) (plus (elen x) a))))
+              (trans RState
+                (exec1 (eregs M y (S k) (eregs M x k R)) M (plus (elen y) (plus (elen x) a)) I Ot (mkop o k))
+                (st (eregs M (ebin o x y) k R) M (S (plus (elen y) (plus (elen x) a))) I Ot false)
+                (st (eregs M (ebin o x y) k R) M (plus (elen (ebin o x y)) a) I Ot false)
+                (exec_op o k (eregs M y (S k) (eregs M x k R)) M (plus (elen y) (plus (elen x) a)) I Ot)
+                (cong Nat RState (lambda (z Nat) (st (eregs M (ebin o x y) k R) M (S z) I Ot false))
+                  (plus (elen y) (plus (elen x) a)) (plus (plus (elen y) (elen x)) a)
+                  (eq_sym Nat (plus (plus (elen y) (elen x)) a) (plus (elen y) (plus (elen x) a)) (plus_assoc (elen y) (elen x) a))))))))
+      e)))
+
+; E3: 式コードは自分より下のレジスタを壊さない
+(def eregs_pres
+  (forall (M (-> Nat Nat)) (forall (e Ex) (forall (k Nat) (forall (R (-> Nat Nat)) (forall (j Nat)
+    (-> (Eq Bool (lt j k) true) (Eq Nat (get (eregs M e k R) j) (get R j))))))))
+  (lambda ((M (-> Nat Nat)) (e Ex))
+    (Ex_rec
+      (lambda (e Ex) (forall (k Nat) (forall (R (-> Nat Nat)) (forall (j Nat)
+        (-> (Eq Bool (lt j k) true) (Eq Nat (get (eregs M e k R) j) (get R j)))))))
+      (lambda ((n Nat) (k Nat) (R (-> Nat Nat)) (j Nat) (h (Eq Bool (lt j k) true)))
+        (get_upd_other R k j n (lt_to_neq j k h)))
+      (lambda ((v Nat) (k Nat) (R (-> Nat Nat)) (j Nat) (h (Eq Bool (lt j k) true)))
+        (trans Nat
+          (get (upd (upd R k v) k (get M (get (upd R k v) k))) j)
+          (get (upd R k v) j)
+          (get R j)
+          (get_upd_other (upd R k v) k j (get M (get (upd R k v) k)) (lt_to_neq j k h))
+          (get_upd_other R k j v (lt_to_neq j k h))))
+      (lambda ((o Op) (x Ex) (y Ex)
+               (ihx (forall (k Nat) (forall (R (-> Nat Nat)) (forall (j Nat)
+                      (-> (Eq Bool (lt j k) true) (Eq Nat (get (eregs M x k R) j) (get R j)))))))
+               (ihy (forall (k Nat) (forall (R (-> Nat Nat)) (forall (j Nat)
+                      (-> (Eq Bool (lt j k) true) (Eq Nat (get (eregs M y k R) j) (get R j))))))))
+        (lambda ((k Nat) (R (-> Nat Nat)) (j Nat) (h (Eq Bool (lt j k) true)))
+          (trans Nat
+            (get (eregs M (ebin o x y) k R) j)
+            (get (eregs M y (S k) (eregs M x k R)) j)
+            (get R j)
+            (get_upd_other (eregs M y (S k) (eregs M x k R)) k j
+              (opf o (get (eregs M y (S k) (eregs M x k R)) k) (get (eregs M y (S k) (eregs M x k R)) (S k)))
+              (lt_to_neq j k h))
+            (trans Nat
+              (get (eregs M y (S k) (eregs M x k R)) j)
+              (get (eregs M x k R) j)
+              (get R j)
+              (ihy (S k) (eregs M x k R) j (lt_S j k h))
+              (ihx k R j h)))))
+      e)))
+
+; E2: 式コードは値をレジスタ k に置く
+(def eregs_val
+  (forall (M (-> Nat Nat)) (forall (e Ex) (forall (k Nat) (forall (R (-> Nat Nat))
+    (Eq Nat (get (eregs M e k R) k) (eval e M))))))
+  (lambda ((M (-> Nat Nat)) (e Ex))
+    (Ex_rec
+      (lambda (e Ex) (forall (k Nat) (forall (R (-> Nat Nat)) (Eq Nat (get (eregs M e k R) k) (eval e M)))))
+      (lambda ((n Nat) (k Nat) (R (-> Nat Nat))) (get_upd_same R k n))
+      (lambda ((v Nat) (k Nat) (R (-> Nat Nat)))
+        (trans Nat
+          (get (upd (upd R k v) k (get M (get (upd R k v) k))) k)
+          (get M (get (upd R k v) k))
+          (get M v)
+          (get_upd_same (upd R k v) k (get M (get (upd R k v) k)))
+          (cong Nat Nat (lambda (z Nat) (get M z)) (get (upd R k v) k) v (get_upd_same R k v))))
+      (lambda ((o Op) (x Ex) (y Ex)
+               (ihx (forall (k Nat) (forall (R (-> Nat Nat)) (Eq Nat (get (eregs M x k R) k) (eval x M)))))
+               (ihy (forall (k Nat) (forall (R (-> Nat Nat)) (Eq Nat (get (eregs M y k R) k) (eval y M))))))
+        (lambda ((k Nat) (R (-> Nat Nat)))
+          (trans Nat
+            (get (eregs M (ebin o x y) k R) k)
+            (opf o (get (eregs M y (S k) (eregs M x k R)) k) (get (eregs M y (S k) (eregs M x k R)) (S k)))
+            (opf o (eval x M) (eval y M))
+            (get_upd_same (eregs M y (S k) (eregs M x k R)) k
+              (opf o (get (eregs M y (S k) (eregs M x k R)) k) (get (eregs M y (S k) (eregs M x k R)) (S k))))
+            (trans Nat
+              (opf o (get (eregs M y (S k) (eregs M x k R)) k) (get (eregs M y (S k) (eregs M x k R)) (S k)))
+              (opf o (eval x M) (get (eregs M y (S k) (eregs M x k R)) (S k)))
+              (opf o (eval x M) (eval y M))
+              (cong Nat Nat (lambda (z Nat) (opf o z (get (eregs M y (S k) (eregs M x k R)) (S k))))
+                (get (eregs M y (S k) (eregs M x k R)) k) (eval x M)
+                (trans Nat
+                  (get (eregs M y (S k) (eregs M x k R)) k)
+                  (get (eregs M x k R) k)
+                  (eval x M)
+                  (eregs_pres M y (S k) (eregs M x k R) k (leb_n_n k))
+                  (ihx k R)))
+              (cong Nat Nat (lambda (z Nat) (opf o (eval x M) z))
+                (get (eregs M y (S k) (eregs M x k R)) (S k)) (eval y M)
+                (ihy (S k) (eregs M x k R)))))))
+      e)))
+
+; ============================================================================
+;  ⑤ 番地の補題: 文 l のブロックはコンパイル結果の番地 addr p l から置かれている
+; ============================================================================
+(def plus_2r (forall (n Nat) (Eq Nat (plus n (S (S O))) (S (S n))))
+  (lambda (n Nat)
+    (trans Nat (plus n (S (S O))) (S (plus n (S O))) (S (S n))
+      (plus_n_S n (S O))
+      (cong Nat Nat (lambda (z Nat) (S z)) (plus n (S O)) (S n) (plus_1r n)))))
+
+(def lenR_bcode (forall (P Pg) (forall (s St) (Eq Nat (lenR (bcode P s)) (blen s))))
+  (lambda ((P Pg) (s St))
+    (St_rec (lambda (s St) (Eq Nat (lenR (bcode P s)) (blen s)))
+      (lambda ((v Nat) (e Ex))
+        (trans Nat
+          (lenR (rapp (ecode e (S O)) (rcons (RSet O v) (rcons (RSt O (S O)) rnil))))
+          (plus (lenR (ecode e (S O))) (S (S O)))
+          (S (S (elen e)))
+          (lenR_rapp (ecode e (S O)) (rcons (RSet O v) (rcons (RSt O (S O)) rnil)))
+          (trans Nat (plus (lenR (ecode e (S O))) (S (S O))) (plus (elen e) (S (S O))) (S (S (elen e)))
+            (cong Nat Nat (lambda (z Nat) (plus z (S (S O)))) (lenR (ecode e (S O))) (elen e) (len_ecode e (S O)))
+            (plus_2r (elen e)))))
+      (lambda ((e Ex) (l Nat))
+        (trans Nat
+          (lenR (rapp (ecode e (S O)) (rcons (RJz (S O) (addr P l)) rnil)))
+          (plus (lenR (ecode e (S O))) (S O))
+          (S (elen e))
+          (lenR_rapp (ecode e (S O)) (rcons (RJz (S O) (addr P l)) rnil))
+          (trans Nat (plus (lenR (ecode e (S O))) (S O)) (plus (elen e) (S O)) (S (elen e))
+            (cong Nat Nat (lambda (z Nat) (plus z (S O))) (lenR (ecode e (S O))) (elen e) (len_ecode e (S O)))
+            (plus_1r (elen e)))))
+      (lambda (l Nat) (refl Nat (S O)))
+      (lambda (v Nat) (refl Nat (S (S (S O)))))
+      (lambda (e Ex)
+        (trans Nat
+          (lenR (rapp (ecode e (S O)) (rcons (ROut (S O)) rnil)))
+          (plus (lenR (ecode e (S O))) (S O))
+          (S (elen e))
+          (lenR_rapp (ecode e (S O)) (rcons (ROut (S O)) rnil))
+          (trans Nat (plus (lenR (ecode e (S O))) (S O)) (plus (elen e) (S O)) (S (elen e))
+            (cong Nat Nat (lambda (z Nat) (plus z (S O))) (lenR (ecode e (S O))) (elen e) (len_ecode e (S O)))
+            (plus_1r (elen e)))))
+      (refl Nat (S O))
+      s)))
+
+(def addr_cons (forall (s St) (forall (r Pg) (forall (l Nat) (Eq Nat (addr (pcons s r) (S l)) (plus (blen s) (addr r l))))))
+  (lambda ((s St) (r Pg) (l Nat))
+    (Nat_rec (lambda (l Nat) (Eq Nat (addr (pcons s r) (S l)) (plus (blen s) (addr r l))))
+      (refl Nat (plus (blen s) O))
+      (lambda ((m Nat) (ih (Eq Nat (addr (pcons s r) (S m)) (plus (blen s) (addr r m)))))
+        (trans Nat
+          (plus (blen (sfetch r m)) (addr (pcons s r) (S m)))
+          (plus (blen (sfetch r m)) (plus (blen s) (addr r m)))
+          (plus (blen s) (plus (blen (sfetch r m)) (addr r m)))
+          (cong Nat Nat (lambda (z Nat) (plus (blen (sfetch r m)) z)) (addr (pcons s r) (S m)) (plus (blen s) (addr r m)) ih)
+          (plus_swap (blen (sfetch r m)) (blen s) (addr r m))))
+      l)))
+
+(def loc
+  (forall (P Pg) (forall (q Pg) (forall (l Nat) (forall (i Nat)
+    (-> (Eq Bool (lt i (blen (sfetch q l))) true)
+        (Eq RI (fetch (compAux P q) (plus i (addr q l))) (fetch (bcode P (sfetch q l)) i)))))))
+  (lambda ((P Pg) (q Pg))
+    (Pg_rec
+      (lambda (q Pg) (forall (l Nat) (forall (i Nat)
+        (-> (Eq Bool (lt i (blen (sfetch q l))) true)
+            (Eq RI (fetch (compAux P q) (plus i (addr q l))) (fetch (bcode P (sfetch q l)) i))))))
+      (lambda ((l Nat) (i Nat))
+        (Nat_rec
+          (lambda (i Nat) (-> (Eq Bool (lt i (blen (sfetch pnil l))) true)
+                              (Eq RI (fetch (compAux P pnil) (plus i (addr pnil l))) (fetch (bcode P (sfetch pnil l)) i))))
+          (lambda (h (Eq Bool (lt O (S O)) true)) (refl RI RHlt))
+          (lambda ((j Nat) (_ (-> (Eq Bool (lt j (blen (sfetch pnil l))) true)
+                                  (Eq RI (fetch (compAux P pnil) (plus j (addr pnil l))) (fetch (bcode P (sfetch pnil l)) j)))))
+            (lambda (h (Eq Bool (lt (S j) (S O)) true)) (refl RI RHlt)))
+          i))
+      (lambda ((s St) (r Pg)
+               (ih (forall (l Nat) (forall (i Nat)
+                     (-> (Eq Bool (lt i (blen (sfetch r l))) true)
+                         (Eq RI (fetch (compAux P r) (plus i (addr r l))) (fetch (bcode P (sfetch r l)) i)))))))
+        (lambda (l Nat)
+          (Nat_rec
+            (lambda (l Nat) (forall (i Nat)
+              (-> (Eq Bool (lt i (blen (sfetch (pcons s r) l))) true)
+                  (Eq RI (fetch (compAux P (pcons s r)) (plus i (addr (pcons s r) l))) (fetch (bcode P (sfetch (pcons s r) l)) i)))))
+            (lambda ((i Nat) (h (Eq Bool (lt i (blen s)) true)))
+              (trans RI
+                (fetch (rapp (bcode P s) (compAux P r)) (plus i O))
+                (fetch (rapp (bcode P s) (compAux P r)) i)
+                (fetch (bcode P s) i)
+                (cong Nat RI (lambda (z Nat) (fetch (rapp (bcode P s) (compAux P r)) z)) (plus i O) i (plus_n_O i))
+                (fetch_rapp_lo (bcode P s) (compAux P r) i
+                  (trans Bool (lt i (lenR (bcode P s))) (lt i (blen s)) true
+                    (cong Nat Bool (lambda (z Nat) (lt i z)) (lenR (bcode P s)) (blen s) (lenR_bcode P s))
+                    h))))
+            (lambda ((m Nat) (_ (forall (i Nat)
+                                  (-> (Eq Bool (lt i (blen (sfetch (pcons s r) m))) true)
+                                      (Eq RI (fetch (compAux P (pcons s r)) (plus i (addr (pcons s r) m))) (fetch (bcode P (sfetch (pcons s r) m)) i))))))
+              (lambda ((i Nat) (h (Eq Bool (lt i (blen (sfetch r m))) true)))
+                (trans RI
+                  (fetch (rapp (bcode P s) (compAux P r)) (plus i (addr (pcons s r) (S m))))
+                  (fetch (rapp (bcode P s) (compAux P r)) (plus (lenR (bcode P s)) (plus i (addr r m))))
+                  (fetch (bcode P (sfetch r m)) i)
+                  (cong Nat RI (lambda (z Nat) (fetch (rapp (bcode P s) (compAux P r)) z))
+                    (plus i (addr (pcons s r) (S m))) (plus (lenR (bcode P s)) (plus i (addr r m)))
+                    (trans Nat
+                      (plus i (addr (pcons s r) (S m)))
+                      (plus i (plus (blen s) (addr r m)))
+                      (plus (lenR (bcode P s)) (plus i (addr r m)))
+                      (cong Nat Nat (lambda (z Nat) (plus i z)) (addr (pcons s r) (S m)) (plus (blen s) (addr r m)) (addr_cons s r m))
+                      (trans Nat
+                        (plus i (plus (blen s) (addr r m)))
+                        (plus (blen s) (plus i (addr r m)))
+                        (plus (lenR (bcode P s)) (plus i (addr r m)))
+                        (plus_swap i (blen s) (addr r m))
+                        (cong Nat Nat (lambda (z Nat) (plus z (plus i (addr r m)))) (blen s) (lenR (bcode P s))
+                          (eq_sym Nat (lenR (bcode P s)) (blen s) (lenR_bcode P s))))))
+                  (trans RI
+                    (fetch (rapp (bcode P s) (compAux P r)) (plus (lenR (bcode P s)) (plus i (addr r m))))
+                    (fetch (compAux P r) (plus i (addr r m)))
+                    (fetch (bcode P (sfetch r m)) i)
+                    (fetch_rapp_hi (bcode P s) (compAux P r) (plus i (addr r m)))
+                    (ih m i h)))))
+            l)))
+      q)))
+
+; ============================================================================
+;  ⑥ 1 文のシミュレーション
+;
+;  機械状態と Notary 状態の対応: メモリ = 変数、pc = addr p (文番号)、入力・出力・停止が一致
+;  (レジスタは自由)。対応を Proj の等式 1 本で表す。
+; ============================================================================
+(inductive Proj 0 (pj (m (-> Nat Nat)) (a Nat) (i List) (o List) (h Bool)))
+(def pjO (-> Proj List) (lambda (x Proj) (Proj_rec (lambda (_ Proj) List)
+  (lambda ((m (-> Nat Nat)) (a Nat) (i List) (o List) (h Bool)) o) x)))
+(def pjH (-> Proj Bool) (lambda (x Proj) (Proj_rec (lambda (_ Proj) Bool)
+  (lambda ((m (-> Nat Nat)) (a Nat) (i List) (o List) (h Bool)) h) x)))
+(def pjM (-> Proj (-> Nat Nat)) (lambda (x Proj) (Proj_rec (lambda (_ Proj) (-> Nat Nat))
+  (lambda ((m (-> Nat Nat)) (a Nat) (i List) (o List) (h Bool)) m) x)))
+(def pjA (-> Proj Nat) (lambda (x Proj) (Proj_rec (lambda (_ Proj) Nat)
+  (lambda ((m (-> Nat Nat)) (a Nat) (i List) (o List) (h Bool)) a) x)))
+(def pjI (-> Proj List) (lambda (x Proj) (Proj_rec (lambda (_ Proj) List)
+  (lambda ((m (-> Nat Nat)) (a Nat) (i List) (o List) (h Bool)) i) x)))
+
+(def rproj (-> RState Proj)
+  (lambda (x RState) (RState_rec (lambda (_ RState) Proj)
+    (lambda ((r (-> Nat Nat)) (m (-> Nat Nat)) (a Nat) (i List) (o List) (h Bool)) (pj m a i o h)) x)))
+(def sproj (-> Pg (-> SS Proj))
+  (lambda ((p Pg) (x SS)) (SS_rec (lambda (_ SS) Proj)
+    (lambda ((V (-> Nat Nat)) (pc Nat) (i List) (o List) (h Bool)) (pj V (addr p pc) i o h)) x)))
+
+; 成分ごとの等式から Proj の等式
+(def pjcong
+  (forall (m (-> Nat Nat)) (forall (m2 (-> Nat Nat)) (forall (a Nat) (forall (a2 Nat)
+  (forall (i List) (forall (i2 List) (forall (o List) (forall (o2 List) (forall (h Bool)
+    (-> (Eq (-> Nat Nat) m m2) (-> (Eq Nat a a2) (-> (Eq List i i2) (-> (Eq List o o2)
+      (Eq Proj (pj m a i o h) (pj m2 a2 i2 o2 h)))))))))))))))
+  (lambda ((m (-> Nat Nat)) (m2 (-> Nat Nat)) (a Nat) (a2 Nat) (i List) (i2 List) (o List) (o2 List) (h Bool)
+           (em (Eq (-> Nat Nat) m m2)) (ea (Eq Nat a a2)) (ei (Eq List i i2)) (eo (Eq List o o2)))
+    (trans Proj (pj m a i o h) (pj m2 a i o h) (pj m2 a2 i2 o2 h)
+      (cong (-> Nat Nat) Proj (lambda (z (-> Nat Nat)) (pj z a i o h)) m m2 em)
+      (trans Proj (pj m2 a i o h) (pj m2 a2 i o h) (pj m2 a2 i2 o2 h)
+        (cong Nat Proj (lambda (z Nat) (pj m2 z i o h)) a a2 ea)
+        (trans Proj (pj m2 a2 i o h) (pj m2 a2 i2 o h) (pj m2 a2 i2 o2 h)
+          (cong List Proj (lambda (z List) (pj m2 a2 z o h)) i i2 ei)
+          (cong List Proj (lambda (z List) (pj m2 a2 i2 z h)) o o2 eo))))))
+
+; 直線ブロック: 番地 addr p pc に置かれた直線ブロックを blen 回まわす = 構造的実行
+(def linblock
+  (forall (p Pg) (forall (pc Nat) (forall (V (-> Nat Nat)) (forall (inp List) (forall (out List) (forall (R (-> Nat Nat)) (forall (s St)
+    (-> (forall (i Nat) (-> (Eq Bool (lt i (blen s)) true) (Eq RI (fetch (compiler p) (plus i (addr p pc))) (fetch (bcode p s) i))))
+    (-> (Eq Bool (linearP (bcode p s)) true)
+      (Eq RState (run (blen s) (compiler p) (st R V (addr p pc) inp out false))
+                 (srun (bcode p s) (st R V (addr p pc) inp out false))))))))))))
+  (lambda ((p Pg) (pc Nat) (V (-> Nat Nat)) (inp List) (out List) (R (-> Nat Nat)) (s St)
+           (hloc (forall (i Nat) (-> (Eq Bool (lt i (blen s)) true) (Eq RI (fetch (compiler p) (plus i (addr p pc))) (fetch (bcode p s) i)))))
+           (hlin (Eq Bool (linearP (bcode p s)) true)))
+    (trans RState
+      (run (blen s) (compiler p) (st R V (addr p pc) inp out false))
+      (run (lenR (bcode p s)) (compiler p) (st R V (addr p pc) inp out false))
+      (srun (bcode p s) (st R V (addr p pc) inp out false))
+      (cong Nat RState (lambda (z Nat) (run z (compiler p) (st R V (addr p pc) inp out false)))
+        (blen s) (lenR (bcode p s)) (eq_sym Nat (lenR (bcode p s)) (blen s) (lenR_bcode p s)))
+      (bridge (bcode p s) (compiler p) (addr p pc) R V inp out hlin
+        (lambda ((i Nat) (h (Eq Bool (lt i (lenR (bcode p s))) true)))
+          (hloc i (trans Bool (lt i (blen s)) (lt i (lenR (bcode p s))) true
+                    (cong Nat Bool (lambda (z Nat) (lt i z)) (blen s) (lenR (bcode p s))
+                      (eq_sym Nat (lenR (bcode p s)) (blen s) (lenR_bcode p s)))
+                    h)))))))
+
+; --- 文ごとのシミュレーション(hloc = ブロックの配置、hA = 次の文の番地)---
+
+(def step_set
+  (forall (p Pg) (forall (pc Nat) (forall (V (-> Nat Nat)) (forall (inp List) (forall (out List) (forall (R (-> Nat Nat))
+  (forall (v Nat) (forall (e Ex)
+    (-> (forall (i Nat) (-> (Eq Bool (lt i (blen (sset v e))) true) (Eq RI (fetch (compiler p) (plus i (addr p pc))) (fetch (bcode p (sset v e)) i))))
+    (-> (Eq Nat (addr p (S pc)) (plus (blen (sset v e)) (addr p pc)))
+      (Eq Proj (rproj (run (blen (sset v e)) (compiler p) (st R V (addr p pc) inp out false)))
+               (sproj p (sexec1 V pc inp out (sset v e))))))))))))))
+  (lambda ((p Pg) (pc Nat) (V (-> Nat Nat)) (inp List) (out List) (R (-> Nat Nat)) (v Nat) (e Ex)
+           (hloc (forall (i Nat) (-> (Eq Bool (lt i (blen (sset v e))) true) (Eq RI (fetch (compiler p) (plus i (addr p pc))) (fetch (bcode p (sset v e)) i)))))
+           (hA (Eq Nat (addr p (S pc)) (plus (blen (sset v e)) (addr p pc)))))
+    (trans Proj
+      (rproj (run (blen (sset v e)) (compiler p) (st R V (addr p pc) inp out false)))
+      (rproj (srun (rapp (ecode e (S O)) (rcons (RSet O v) (rcons (RSt O (S O)) rnil))) (st R V (addr p pc) inp out false)))
+      (sproj p (sexec1 V pc inp out (sset v e)))
+      (cong RState Proj (lambda (z RState) (rproj z))
+        (run (blen (sset v e)) (compiler p) (st R V (addr p pc) inp out false))
+        (srun (rapp (ecode e (S O)) (rcons (RSet O v) (rcons (RSt O (S O)) rnil))) (st R V (addr p pc) inp out false))
+        (linblock p pc V inp out R (sset v e) hloc
+          (linearP_app (ecode e (S O)) (rcons (RSet O v) (rcons (RSt O (S O)) rnil)) (lin_ecode e (S O)) (refl Bool true))))
+      (trans Proj
+        (rproj (srun (rapp (ecode e (S O)) (rcons (RSet O v) (rcons (RSt O (S O)) rnil))) (st R V (addr p pc) inp out false)))
+        (rproj (srun (rcons (RSet O v) (rcons (RSt O (S O)) rnil)) (st (eregs V e (S O) R) V (plus (elen e) (addr p pc)) inp out false)))
+        (sproj p (sexec1 V pc inp out (sset v e)))
+        (cong RState Proj (lambda (z RState) (rproj z))
+          (srun (rapp (ecode e (S O)) (rcons (RSet O v) (rcons (RSt O (S O)) rnil))) (st R V (addr p pc) inp out false))
+          (srun (rcons (RSet O v) (rcons (RSt O (S O)) rnil)) (st (eregs V e (S O) R) V (plus (elen e) (addr p pc)) inp out false))
+          (trans RState
+            (srun (rapp (ecode e (S O)) (rcons (RSet O v) (rcons (RSt O (S O)) rnil))) (st R V (addr p pc) inp out false))
+            (srun (rcons (RSet O v) (rcons (RSt O (S O)) rnil)) (srun (ecode e (S O)) (st R V (addr p pc) inp out false)))
+            (srun (rcons (RSet O v) (rcons (RSt O (S O)) rnil)) (st (eregs V e (S O) R) V (plus (elen e) (addr p pc)) inp out false))
+            (srun_app (ecode e (S O)) (rcons (RSet O v) (rcons (RSt O (S O)) rnil)) (st R V (addr p pc) inp out false))
+            (cong RState RState (lambda (z RState) (srun (rcons (RSet O v) (rcons (RSt O (S O)) rnil)) z))
+              (srun (ecode e (S O)) (st R V (addr p pc) inp out false))
+              (st (eregs V e (S O) R) V (plus (elen e) (addr p pc)) inp out false)
+              (ecode_run V inp out e (S O) R (addr p pc)))))
+        (pjcong
+          (upd V (get (upd (eregs V e (S O) R) O v) O) (get (upd (eregs V e (S O) R) O v) (S O)))
+          (upd V v (eval e V))
+          (S (S (plus (elen e) (addr p pc)))) (addr p (S pc))
+          inp inp out out false
+          (trans (-> Nat Nat)
+            (upd V (get (upd (eregs V e (S O) R) O v) O) (get (upd (eregs V e (S O) R) O v) (S O)))
+            (upd V v (get (upd (eregs V e (S O) R) O v) (S O)))
+            (upd V v (eval e V))
+            (cong Nat (-> Nat Nat) (lambda (z Nat) (upd V z (get (upd (eregs V e (S O) R) O v) (S O))))
+              (get (upd (eregs V e (S O) R) O v) O) v (get_upd_same (eregs V e (S O) R) O v))
+            (cong Nat (-> Nat Nat) (lambda (z Nat) (upd V v z))
+              (get (upd (eregs V e (S O) R) O v) (S O)) (eval e V)
+              (trans Nat (get (upd (eregs V e (S O) R) O v) (S O)) (get (eregs V e (S O) R) (S O)) (eval e V)
+                (get_upd_other (eregs V e (S O) R) O (S O) v (refl Bool false))
+                (eregs_val V e (S O) R))))
+          (eq_sym Nat (addr p (S pc)) (plus (blen (sset v e)) (addr p pc)) hA)
+          (refl List inp) (refl List out))))))
+
+(def step_getc
+  (forall (p Pg) (forall (pc Nat) (forall (V (-> Nat Nat)) (forall (inp List) (forall (out List) (forall (R (-> Nat Nat))
+  (forall (v Nat)
+    (-> (forall (i Nat) (-> (Eq Bool (lt i (blen (sgetc v))) true) (Eq RI (fetch (compiler p) (plus i (addr p pc))) (fetch (bcode p (sgetc v)) i))))
+    (-> (Eq Nat (addr p (S pc)) (plus (blen (sgetc v)) (addr p pc)))
+      (Eq Proj (rproj (run (blen (sgetc v)) (compiler p) (st R V (addr p pc) inp out false)))
+               (sproj p (sexec1 V pc inp out (sgetc v)))))))))))))
+  (lambda ((p Pg) (pc Nat) (V (-> Nat Nat)) (inp List) (out List) (R (-> Nat Nat)) (v Nat)
+           (hloc (forall (i Nat) (-> (Eq Bool (lt i (blen (sgetc v))) true) (Eq RI (fetch (compiler p) (plus i (addr p pc))) (fetch (bcode p (sgetc v)) i)))))
+           (hA (Eq Nat (addr p (S pc)) (plus (blen (sgetc v)) (addr p pc)))))
+    (trans Proj
+      (rproj (run (blen (sgetc v)) (compiler p) (st R V (addr p pc) inp out false)))
+      (rproj (srun (bcode p (sgetc v)) (st R V (addr p pc) inp out false)))
+      (sproj p (sexec1 V pc inp out (sgetc v)))
+      (cong RState Proj (lambda (z RState) (rproj z))
+        (run (blen (sgetc v)) (compiler p) (st R V (addr p pc) inp out false))
+        (srun (bcode p (sgetc v)) (st R V (addr p pc) inp out false))
+        (linblock p pc V inp out R (sgetc v) hloc (refl Bool true)))
+      (pjcong
+        (upd V (get (upd (upd R (S O) (head inp)) O v) O) (get (upd (upd R (S O) (head inp)) O v) (S O)))
+        (upd V v (head inp))
+        (S (S (S (addr p pc)))) (addr p (S pc))
+        (rtl inp) (rtl inp) out out false
+        (trans (-> Nat Nat)
+          (upd V (get (upd (upd R (S O) (head inp)) O v) O) (get (upd (upd R (S O) (head inp)) O v) (S O)))
+          (upd V v (get (upd (upd R (S O) (head inp)) O v) (S O)))
+          (upd V v (head inp))
+          (cong Nat (-> Nat Nat) (lambda (z Nat) (upd V z (get (upd (upd R (S O) (head inp)) O v) (S O))))
+            (get (upd (upd R (S O) (head inp)) O v) O) v (get_upd_same (upd R (S O) (head inp)) O v))
+          (cong Nat (-> Nat Nat) (lambda (z Nat) (upd V v z))
+            (get (upd (upd R (S O) (head inp)) O v) (S O)) (head inp)
+            (trans Nat (get (upd (upd R (S O) (head inp)) O v) (S O)) (get (upd R (S O) (head inp)) (S O)) (head inp)
+              (get_upd_other (upd R (S O) (head inp)) O (S O) v (refl Bool false))
+              (get_upd_same R (S O) (head inp)))))
+        (eq_sym Nat (addr p (S pc)) (plus (blen (sgetc v)) (addr p pc)) hA)
+        (refl List (rtl inp)) (refl List out)))))
+
+(def step_putc
+  (forall (p Pg) (forall (pc Nat) (forall (V (-> Nat Nat)) (forall (inp List) (forall (out List) (forall (R (-> Nat Nat))
+  (forall (e Ex)
+    (-> (forall (i Nat) (-> (Eq Bool (lt i (blen (sputc e))) true) (Eq RI (fetch (compiler p) (plus i (addr p pc))) (fetch (bcode p (sputc e)) i))))
+    (-> (Eq Nat (addr p (S pc)) (plus (blen (sputc e)) (addr p pc)))
+      (Eq Proj (rproj (run (blen (sputc e)) (compiler p) (st R V (addr p pc) inp out false)))
+               (sproj p (sexec1 V pc inp out (sputc e)))))))))))))
+  (lambda ((p Pg) (pc Nat) (V (-> Nat Nat)) (inp List) (out List) (R (-> Nat Nat)) (e Ex)
+           (hloc (forall (i Nat) (-> (Eq Bool (lt i (blen (sputc e))) true) (Eq RI (fetch (compiler p) (plus i (addr p pc))) (fetch (bcode p (sputc e)) i)))))
+           (hA (Eq Nat (addr p (S pc)) (plus (blen (sputc e)) (addr p pc)))))
+    (trans Proj
+      (rproj (run (blen (sputc e)) (compiler p) (st R V (addr p pc) inp out false)))
+      (rproj (srun (rapp (ecode e (S O)) (rcons (ROut (S O)) rnil)) (st R V (addr p pc) inp out false)))
+      (sproj p (sexec1 V pc inp out (sputc e)))
+      (cong RState Proj (lambda (z RState) (rproj z))
+        (run (blen (sputc e)) (compiler p) (st R V (addr p pc) inp out false))
+        (srun (rapp (ecode e (S O)) (rcons (ROut (S O)) rnil)) (st R V (addr p pc) inp out false))
+        (linblock p pc V inp out R (sputc e) hloc
+          (linearP_app (ecode e (S O)) (rcons (ROut (S O)) rnil) (lin_ecode e (S O)) (refl Bool true))))
+      (trans Proj
+        (rproj (srun (rapp (ecode e (S O)) (rcons (ROut (S O)) rnil)) (st R V (addr p pc) inp out false)))
+        (rproj (srun (rcons (ROut (S O)) rnil) (st (eregs V e (S O) R) V (plus (elen e) (addr p pc)) inp out false)))
+        (sproj p (sexec1 V pc inp out (sputc e)))
+        (cong RState Proj (lambda (z RState) (rproj z))
+          (srun (rapp (ecode e (S O)) (rcons (ROut (S O)) rnil)) (st R V (addr p pc) inp out false))
+          (srun (rcons (ROut (S O)) rnil) (st (eregs V e (S O) R) V (plus (elen e) (addr p pc)) inp out false))
+          (trans RState
+            (srun (rapp (ecode e (S O)) (rcons (ROut (S O)) rnil)) (st R V (addr p pc) inp out false))
+            (srun (rcons (ROut (S O)) rnil) (srun (ecode e (S O)) (st R V (addr p pc) inp out false)))
+            (srun (rcons (ROut (S O)) rnil) (st (eregs V e (S O) R) V (plus (elen e) (addr p pc)) inp out false))
+            (srun_app (ecode e (S O)) (rcons (ROut (S O)) rnil) (st R V (addr p pc) inp out false))
+            (cong RState RState (lambda (z RState) (srun (rcons (ROut (S O)) rnil) z))
+              (srun (ecode e (S O)) (st R V (addr p pc) inp out false))
+              (st (eregs V e (S O) R) V (plus (elen e) (addr p pc)) inp out false)
+              (ecode_run V inp out e (S O) R (addr p pc)))))
+        (pjcong V V (S (plus (elen e) (addr p pc))) (addr p (S pc)) inp inp
+          (cons (get (eregs V e (S O) R) (S O)) out) (cons (eval e V) out) false
+          (refl (-> Nat Nat) V)
+          (eq_sym Nat (addr p (S pc)) (plus (blen (sputc e)) (addr p pc)) hA)
+          (refl List inp)
+          (cong Nat List (lambda (z Nat) (cons z out)) (get (eregs V e (S O) R) (S O)) (eval e V) (eregs_val V e (S O) R)))))))
+
+(def step_jmp
+  (forall (p Pg) (forall (pc Nat) (forall (V (-> Nat Nat)) (forall (inp List) (forall (out List) (forall (R (-> Nat Nat))
+  (forall (l Nat)
+    (-> (forall (i Nat) (-> (Eq Bool (lt i (blen (sjmp l))) true) (Eq RI (fetch (compiler p) (plus i (addr p pc))) (fetch (bcode p (sjmp l)) i))))
+    (-> (Eq Nat (addr p (S pc)) (plus (blen (sjmp l)) (addr p pc)))
+      (Eq Proj (rproj (run (blen (sjmp l)) (compiler p) (st R V (addr p pc) inp out false)))
+               (sproj p (sexec1 V pc inp out (sjmp l)))))))))))))
+  (lambda ((p Pg) (pc Nat) (V (-> Nat Nat)) (inp List) (out List) (R (-> Nat Nat)) (l Nat)
+           (hloc (forall (i Nat) (-> (Eq Bool (lt i (blen (sjmp l))) true) (Eq RI (fetch (compiler p) (plus i (addr p pc))) (fetch (bcode p (sjmp l)) i)))))
+           (hA (Eq Nat (addr p (S pc)) (plus (blen (sjmp l)) (addr p pc)))))
+    (cong RI Proj (lambda (w RI) (rproj (exec1 R V (addr p pc) inp out w)))
+      (fetch (compiler p) (addr p pc)) (RJmp (addr p l)) (hloc O (refl Bool true)))))
+
+(def step_halt
+  (forall (p Pg) (forall (pc Nat) (forall (V (-> Nat Nat)) (forall (inp List) (forall (out List) (forall (R (-> Nat Nat))
+    (-> (forall (i Nat) (-> (Eq Bool (lt i (blen shalt)) true) (Eq RI (fetch (compiler p) (plus i (addr p pc))) (fetch (bcode p shalt) i))))
+    (-> (Eq Nat (addr p (S pc)) (plus (blen shalt) (addr p pc)))
+      (Eq Proj (rproj (run (blen shalt) (compiler p) (st R V (addr p pc) inp out false)))
+               (sproj p (sexec1 V pc inp out shalt)))))))))))
+  (lambda ((p Pg) (pc Nat) (V (-> Nat Nat)) (inp List) (out List) (R (-> Nat Nat))
+           (hloc (forall (i Nat) (-> (Eq Bool (lt i (blen shalt)) true) (Eq RI (fetch (compiler p) (plus i (addr p pc))) (fetch (bcode p shalt) i)))))
+           (hA (Eq Nat (addr p (S pc)) (plus (blen shalt) (addr p pc)))))
+    (cong RI Proj (lambda (w RI) (rproj (exec1 R V (addr p pc) inp out w)))
+      (fetch (compiler p) (addr p pc)) RHlt (hloc O (refl Bool true)))))
+
+(def step_jz
+  (forall (p Pg) (forall (pc Nat) (forall (V (-> Nat Nat)) (forall (inp List) (forall (out List) (forall (R (-> Nat Nat))
+  (forall (e Ex) (forall (l Nat)
+    (-> (forall (i Nat) (-> (Eq Bool (lt i (blen (sjz e l))) true) (Eq RI (fetch (compiler p) (plus i (addr p pc))) (fetch (bcode p (sjz e l)) i))))
+    (-> (Eq Nat (addr p (S pc)) (plus (blen (sjz e l)) (addr p pc)))
+      (Eq Proj (rproj (run (blen (sjz e l)) (compiler p) (st R V (addr p pc) inp out false)))
+               (sproj p (sexec1 V pc inp out (sjz e l))))))))))))))
+  (lambda ((p Pg) (pc Nat) (V (-> Nat Nat)) (inp List) (out List) (R (-> Nat Nat)) (e Ex) (l Nat)
+           (hloc (forall (i Nat) (-> (Eq Bool (lt i (blen (sjz e l))) true) (Eq RI (fetch (compiler p) (plus i (addr p pc))) (fetch (bcode p (sjz e l)) i)))))
+           (hA (Eq Nat (addr p (S pc)) (plus (blen (sjz e l)) (addr p pc)))))
+    (trans Proj
+      (rproj (run (blen (sjz e l)) (compiler p) (st R V (addr p pc) inp out false)))
+      (rproj (run (S O) (compiler p) (run (elen e) (compiler p) (st R V (addr p pc) inp out false))))
+      (sproj p (sexec1 V pc inp out (sjz e l)))
+      ; blen = S (elen e) = elen e + 1 → run を分割
+      (cong RState Proj (lambda (z RState) (rproj z))
+        (run (S (elen e)) (compiler p) (st R V (addr p pc) inp out false))
+        (run (S O) (compiler p) (run (elen e) (compiler p) (st R V (addr p pc) inp out false)))
+        (trans RState
+          (run (S (elen e)) (compiler p) (st R V (addr p pc) inp out false))
+          (run (plus (elen e) (S O)) (compiler p) (st R V (addr p pc) inp out false))
+          (run (S O) (compiler p) (run (elen e) (compiler p) (st R V (addr p pc) inp out false)))
+          (cong Nat RState (lambda (z Nat) (run z (compiler p) (st R V (addr p pc) inp out false)))
+            (S (elen e)) (plus (elen e) (S O)) (eq_sym Nat (plus (elen e) (S O)) (S (elen e)) (plus_1r (elen e))))
+          (run_add (elen e) (S O) (compiler p) (st R V (addr p pc) inp out false))))
+      (trans Proj
+        (rproj (run (S O) (compiler p) (run (elen e) (compiler p) (st R V (addr p pc) inp out false))))
+        (rproj (run (S O) (compiler p) (st (eregs V e (S O) R) V (plus (elen e) (addr p pc)) inp out false)))
+        (sproj p (sexec1 V pc inp out (sjz e l)))
+        ; 式の部分(直線)は bridge + ecode_run
+        (cong RState Proj (lambda (z RState) (rproj (run (S O) (compiler p) z)))
+          (run (elen e) (compiler p) (st R V (addr p pc) inp out false))
+          (st (eregs V e (S O) R) V (plus (elen e) (addr p pc)) inp out false)
+          (trans RState
+            (run (elen e) (compiler p) (st R V (addr p pc) inp out false))
+            (run (lenR (ecode e (S O))) (compiler p) (st R V (addr p pc) inp out false))
+            (st (eregs V e (S O) R) V (plus (elen e) (addr p pc)) inp out false)
+            (cong Nat RState (lambda (z Nat) (run z (compiler p) (st R V (addr p pc) inp out false)))
+              (elen e) (lenR (ecode e (S O))) (eq_sym Nat (lenR (ecode e (S O))) (elen e) (len_ecode e (S O))))
+            (trans RState
+              (run (lenR (ecode e (S O))) (compiler p) (st R V (addr p pc) inp out false))
+              (srun (ecode e (S O)) (st R V (addr p pc) inp out false))
+              (st (eregs V e (S O) R) V (plus (elen e) (addr p pc)) inp out false)
+              (bridge (ecode e (S O)) (compiler p) (addr p pc) R V inp out (lin_ecode e (S O))
+                (lambda ((i Nat) (h (Eq Bool (lt i (lenR (ecode e (S O)))) true)))
+                  (trans RI
+                    (fetch (compiler p) (plus i (addr p pc)))
+                    (fetch (rapp (ecode e (S O)) (rcons (RJz (S O) (addr p l)) rnil)) i)
+                    (fetch (ecode e (S O)) i)
+                    (hloc i (lt_S i (elen e)
+                      (trans Bool (lt i (elen e)) (lt i (lenR (ecode e (S O)))) true
+                        (cong Nat Bool (lambda (z Nat) (lt i z)) (elen e) (lenR (ecode e (S O)))
+                          (eq_sym Nat (lenR (ecode e (S O))) (elen e) (len_ecode e (S O))))
+                        h)))
+                    (fetch_rapp_lo (ecode e (S O)) (rcons (RJz (S O) (addr p l)) rnil) i h))))
+              (ecode_run V inp out e (S O) R (addr p pc)))))
+        (trans Proj
+          (rproj (run (S O) (compiler p) (st (eregs V e (S O) R) V (plus (elen e) (addr p pc)) inp out false)))
+          (rproj (exec1 (eregs V e (S O) R) V (plus (elen e) (addr p pc)) inp out (RJz (S O) (addr p l))))
+          (sproj p (sexec1 V pc inp out (sjz e l)))
+          ; 最後の命令は RJz
+          (cong RI Proj (lambda (w RI) (rproj (exec1 (eregs V e (S O) R) V (plus (elen e) (addr p pc)) inp out w)))
+            (fetch (compiler p) (plus (elen e) (addr p pc))) (RJz (S O) (addr p l))
+            (trans RI
+              (fetch (compiler p) (plus (elen e) (addr p pc)))
+              (fetch (rapp (ecode e (S O)) (rcons (RJz (S O) (addr p l)) rnil)) (elen e))
+              (RJz (S O) (addr p l))
+              (hloc (elen e) (leb_n_n (elen e)))
+              (trans RI
+                (fetch (rapp (ecode e (S O)) (rcons (RJz (S O) (addr p l)) rnil)) (elen e))
+                (fetch (rapp (ecode e (S O)) (rcons (RJz (S O) (addr p l)) rnil)) (plus (lenR (ecode e (S O))) O))
+                (RJz (S O) (addr p l))
+                (cong Nat RI (lambda (z Nat) (fetch (rapp (ecode e (S O)) (rcons (RJz (S O) (addr p l)) rnil)) z))
+                  (elen e) (plus (lenR (ecode e (S O))) O)
+                  (trans Nat (elen e) (lenR (ecode e (S O))) (plus (lenR (ecode e (S O))) O)
+                    (eq_sym Nat (lenR (ecode e (S O))) (elen e) (len_ecode e (S O)))
+                    (eq_sym Nat (plus (lenR (ecode e (S O))) O) (lenR (ecode e (S O))) (plus_n_O (lenR (ecode e (S O)))))))
+                (fetch_rapp_hi (ecode e (S O)) (rcons (RJz (S O) (addr p l)) rnil) O))))
+          (trans Proj
+            (rproj (exec1 (eregs V e (S O) R) V (plus (elen e) (addr p pc)) inp out (RJz (S O) (addr p l))))
+            (rproj (Bool_rec (lambda (_ Bool) RState)
+                     (st (eregs V e (S O) R) V (addr p l) inp out false)
+                     (st (eregs V e (S O) R) V (S (plus (elen e) (addr p pc))) inp out false)
+                     (eqb (eval e V) O)))
+            (sproj p (sexec1 V pc inp out (sjz e l)))
+            ; 判定値を式の値に書き換え
+            (cong Nat Proj
+              (lambda (z Nat) (rproj (Bool_rec (lambda (_ Bool) RState)
+                                (st (eregs V e (S O) R) V (addr p l) inp out false)
+                                (st (eregs V e (S O) R) V (S (plus (elen e) (addr p pc))) inp out false)
+                                (eqb z O))))
+              (get (eregs V e (S O) R) (S O)) (eval e V) (eregs_val V e (S O) R))
+            ; 分岐の両側で対応が保たれる
+            (Bool_rec
+              (lambda (b Bool)
+                (Eq Proj
+                  (rproj (Bool_rec (lambda (_ Bool) RState)
+                           (st (eregs V e (S O) R) V (addr p l) inp out false)
+                           (st (eregs V e (S O) R) V (S (plus (elen e) (addr p pc))) inp out false)
+                           b))
+                  (pj V (addr p (Bool_rec (lambda (_ Bool) Nat) l (S pc) b)) inp out false)))
+              (refl Proj (pj V (addr p l) inp out false))
+              (cong Nat Proj (lambda (z Nat) (pj V z inp out false))
+                (S (plus (elen e) (addr p pc))) (addr p (S pc))
+                (eq_sym Nat (addr p (S pc)) (plus (blen (sjz e l)) (addr p pc)) hA))
+              (eqb (eval e V) O))))))))
+
+; 文の種類で場合分け
+(def stepC
+  (forall (p Pg) (forall (pc Nat) (forall (V (-> Nat Nat)) (forall (inp List) (forall (out List) (forall (R (-> Nat Nat)) (forall (s St)
+    (-> (forall (i Nat) (-> (Eq Bool (lt i (blen s)) true) (Eq RI (fetch (compiler p) (plus i (addr p pc))) (fetch (bcode p s) i))))
+    (-> (Eq Nat (addr p (S pc)) (plus (blen s) (addr p pc)))
+      (Eq Proj (rproj (run (blen s) (compiler p) (st R V (addr p pc) inp out false)))
+               (sproj p (sexec1 V pc inp out s))))))))))))
+  (lambda ((p Pg) (pc Nat) (V (-> Nat Nat)) (inp List) (out List) (R (-> Nat Nat)) (s St))
+    (St_rec
+      (lambda (s St)
+        (-> (forall (i Nat) (-> (Eq Bool (lt i (blen s)) true) (Eq RI (fetch (compiler p) (plus i (addr p pc))) (fetch (bcode p s) i))))
+        (-> (Eq Nat (addr p (S pc)) (plus (blen s) (addr p pc)))
+          (Eq Proj (rproj (run (blen s) (compiler p) (st R V (addr p pc) inp out false)))
+                   (sproj p (sexec1 V pc inp out s))))))
+      (lambda ((v Nat) (e Ex)) (step_set p pc V inp out R v e))
+      (lambda ((e Ex) (l Nat)) (step_jz p pc V inp out R e l))
+      (lambda (l Nat) (step_jmp p pc V inp out R l))
+      (lambda (v Nat) (step_getc p pc V inp out R v))
+      (lambda (e Ex) (step_putc p pc V inp out R e))
+      (step_halt p pc V inp out R)
+      s)))
+
+; 文番号 pc の文について(配置は loc、次の番地は addr の定義そのもの)
+(def stepS
+  (forall (p Pg) (forall (pc Nat) (forall (V (-> Nat Nat)) (forall (inp List) (forall (out List) (forall (R (-> Nat Nat))
+    (Eq Proj (rproj (run (blen (sfetch p pc)) (compiler p) (st R V (addr p pc) inp out false)))
+             (sproj p (sexec1 V pc inp out (sfetch p pc))))))))))
+  (lambda ((p Pg) (pc Nat) (V (-> Nat Nat)) (inp List) (out List) (R (-> Nat Nat)))
+    (stepC p pc V inp out R (sfetch p pc) (loc p p pc) (refl Nat (addr p (S pc))))))
+
+; 対応が成り立つ機械状態は st の形に書き直せる(レジスタはそのまま)
+(def rel_st
+  (forall (m (-> Nat Nat)) (forall (a Nat) (forall (i List) (forall (o List) (forall (h Bool) (forall (X RState)
+    (-> (Eq Proj (rproj X) (pj m a i o h)) (Eq RState X (st (rregs X) m a i o h)))))))))
+  (lambda ((m (-> Nat Nat)) (a Nat) (i List) (o List) (h Bool) (X RState))
+    (RState_rec
+      (lambda (X RState) (-> (Eq Proj (rproj X) (pj m a i o h)) (Eq RState X (st (rregs X) m a i o h))))
+      (lambda ((r (-> Nat Nat)) (m0 (-> Nat Nat)) (a0 Nat) (i0 List) (o0 List) (h0 Bool)
+               (e (Eq Proj (pj m0 a0 i0 o0 h0) (pj m a i o h))))
+        (cong Proj RState (lambda (z Proj) (st r (pjM z) (pjA z) (pjI z) (pjO z) (pjH z)))
+          (pj m0 a0 i0 o0 h0) (pj m a i o h) e))
+      X)))
+
+(def rhlt_proj (forall (X RState) (Eq Bool (rhlt X) (pjH (rproj X))))
+  (lambda (X RState)
+    (RState_rec (lambda (X RState) (Eq Bool (rhlt X) (pjH (rproj X))))
+      (lambda ((r (-> Nat Nat)) (m (-> Nat Nat)) (a Nat) (i List) (o List) (h Bool)) (refl Bool h))
+      X)))
+
+; ソース 1 歩に対応する RISC ステップ数(停止後は 1: 停止状態は不動なので害がなく、進行条件を満たす)
+(def scost (-> Pg (-> SS Nat))
+  (lambda ((p Pg) (x SS))
+    (SS_rec (lambda (_ SS) Nat)
+      (lambda ((V (-> Nat Nat)) (pc Nat) (i List) (o List) (h Bool))
+        (Bool_rec (lambda (_ Bool) Nat) (S O) (blen (sfetch p pc)) h))
+      x)))
+
+; 1 歩: 対応は保たれる
+(def stepR
+  (forall (p Pg) (forall (x SS) (forall (X RState)
+    (-> (Eq Proj (rproj X) (sproj p x))
+        (Eq Proj (rproj (run (scost p x) (compiler p) X)) (sproj p (nstep p x)))))))
+  (lambda ((p Pg) (x SS))
+    (SS_rec
+      (lambda (x SS) (forall (X RState)
+        (-> (Eq Proj (rproj X) (sproj p x))
+            (Eq Proj (rproj (run (scost p x) (compiler p) X)) (sproj p (nstep p x))))))
+      (lambda ((V (-> Nat Nat)) (pc Nat) (i List) (o List) (h Bool))
+        (Bool_rec
+          (lambda (h Bool) (forall (X RState)
+            (-> (Eq Proj (rproj X) (pj V (addr p pc) i o h))
+                (Eq Proj (rproj (run (scost p (ss V pc i o h)) (compiler p) X)) (sproj p (nstep p (ss V pc i o h)))))))
+          ; 停止済み
+          (lambda ((X RState) (e (Eq Proj (rproj X) (pj V (addr p pc) i o true))))
+            (trans Proj (rproj (step1 (compiler p) X)) (rproj X) (pj V (addr p pc) i o true)
+              (cong RState Proj (lambda (z RState) (rproj z)) (step1 (compiler p) X) X
+                (step1_halted (compiler p) X
+                  (trans Bool (rhlt X) (pjH (rproj X)) true
+                    (rhlt_proj X)
+                    (cong Proj Bool (lambda (z Proj) (pjH z)) (rproj X) (pj V (addr p pc) i o true) e))))
+              e))
+          ; 実行中
+          (lambda ((X RState) (e (Eq Proj (rproj X) (pj V (addr p pc) i o false))))
+            (trans Proj
+              (rproj (run (blen (sfetch p pc)) (compiler p) X))
+              (rproj (run (blen (sfetch p pc)) (compiler p) (st (rregs X) V (addr p pc) i o false)))
+              (sproj p (sexec1 V pc i o (sfetch p pc)))
+              (cong RState Proj (lambda (z RState) (rproj (run (blen (sfetch p pc)) (compiler p) z)))
+                X (st (rregs X) V (addr p pc) i o false) (rel_st V (addr p pc) i o false X e))
+              (stepS p pc V i o (rregs X))))
+          h))
+      x)))
+
+(def costN (-> Nat (-> Pg (-> SS Nat)))
+  (lambda (n Nat)
+    (Nat_rec (lambda (_ Nat) (-> Pg (-> SS Nat)))
+      (lambda ((p Pg) (x SS)) O)
+      (lambda ((k Nat) (ih (-> Pg (-> SS Nat)))) (lambda ((p Pg) (x SS)) (plus (scost p x) (ih p (nstep p x)))))
+      n)))
+
+; n 歩: 対応は保たれる
+(def runR
+  (forall (n Nat) (forall (p Pg) (forall (x SS) (forall (X RState)
+    (-> (Eq Proj (rproj X) (sproj p x))
+        (Eq Proj (rproj (run (costN n p x) (compiler p) X)) (sproj p (nrun n p x))))))))
+  (lambda (n Nat)
+    (Nat_rec
+      (lambda (n Nat) (forall (p Pg) (forall (x SS) (forall (X RState)
+        (-> (Eq Proj (rproj X) (sproj p x))
+            (Eq Proj (rproj (run (costN n p x) (compiler p) X)) (sproj p (nrun n p x))))))))
+      (lambda ((p Pg) (x SS) (X RState) (e (Eq Proj (rproj X) (sproj p x)))) e)
+      (lambda ((k Nat)
+               (ih (forall (p Pg) (forall (x SS) (forall (X RState)
+                     (-> (Eq Proj (rproj X) (sproj p x))
+                         (Eq Proj (rproj (run (costN k p x) (compiler p) X)) (sproj p (nrun k p x)))))))))
+        (lambda ((p Pg) (x SS) (X RState) (e (Eq Proj (rproj X) (sproj p x))))
+          (trans Proj
+            (rproj (run (plus (scost p x) (costN k p (nstep p x))) (compiler p) X))
+            (rproj (run (costN k p (nstep p x)) (compiler p) (run (scost p x) (compiler p) X)))
+            (sproj p (nrun k p (nstep p x)))
+            (cong RState Proj (lambda (z RState) (rproj z))
+              (run (plus (scost p x) (costN k p (nstep p x))) (compiler p) X)
+              (run (costN k p (nstep p x)) (compiler p) (run (scost p x) (compiler p) X))
+              (run_add (scost p x) (costN k p (nstep p x)) (compiler p) X))
+            (ih p (nstep p x) (run (scost p x) (compiler p) X) (stepR p x X e)))))
+      n)))
+
+; 進行: n ≤ costN n
+(def blen_pos (forall (s St) (Eq Bool (leb (S O) (blen s)) true))
+  (lambda (s St)
+    (St_rec (lambda (s St) (Eq Bool (leb (S O) (blen s)) true))
+      (lambda ((v Nat) (e Ex)) (refl Bool true))
+      (lambda ((e Ex) (l Nat)) (refl Bool true))
+      (lambda (l Nat) (refl Bool true))
+      (lambda (v Nat) (refl Bool true))
+      (lambda (e Ex) (refl Bool true))
+      (refl Bool true)
+      s)))
+
+(def scost_pos (forall (p Pg) (forall (x SS) (Eq Bool (leb (S O) (scost p x)) true)))
+  (lambda ((p Pg) (x SS))
+    (SS_rec (lambda (x SS) (Eq Bool (leb (S O) (scost p x)) true))
+      (lambda ((V (-> Nat Nat)) (pc Nat) (i List) (o List) (h Bool))
+        (Bool_rec (lambda (h Bool) (Eq Bool (leb (S O) (Bool_rec (lambda (_ Bool) Nat) (S O) (blen (sfetch p pc)) h)) true))
+          (refl Bool true)
+          (blen_pos (sfetch p pc))
+          h))
+      x)))
+
+(def progress (forall (n Nat) (forall (p Pg) (forall (x SS) (Eq Bool (leb n (costN n p x)) true))))
+  (lambda (n Nat)
+    (Nat_rec (lambda (n Nat) (forall (p Pg) (forall (x SS) (Eq Bool (leb n (costN n p x)) true))))
+      (lambda ((p Pg) (x SS)) (refl Bool true))
+      (lambda ((k Nat) (ih (forall (p Pg) (forall (x SS) (Eq Bool (leb k (costN k p x)) true)))))
+        (lambda ((p Pg) (x SS))
+          (leb_plus (S O) (scost p x) k (costN k p (nstep p x)) (scost_pos p x) (ih p (nstep p x)))))
+      n)))
+
+; 観測の取り出し
+(def robs_proj (forall (X RState) (Eq Obs (robs X) (obs (pjO (rproj X)) (pjH (rproj X)))))
+  (lambda (X RState)
+    (RState_rec (lambda (X RState) (Eq Obs (robs X) (obs (pjO (rproj X)) (pjH (rproj X)))))
+      (lambda ((r (-> Nat Nat)) (m (-> Nat Nat)) (a Nat) (i List) (o List) (h Bool)) (refl Obs (obs o h)))
+      X)))
+(def sobs_proj (forall (p Pg) (forall (x SS) (Eq Obs (sobs x) (obs (pjO (sproj p x)) (pjH (sproj p x))))))
+  (lambda ((p Pg) (x SS))
+    (SS_rec (lambda (x SS) (Eq Obs (sobs x) (obs (pjO (sproj p x)) (pjH (sproj p x)))))
+      (lambda ((V (-> Nat Nat)) (pc Nat) (i List) (o List) (h Bool)) (refl Obs (obs o h)))
+      x)))
+
+; ============================================================================
+;  ⑦ 宣誓: satisfaction
+; ============================================================================
+(def steps (-> Nat (-> Pg (-> List Nat)))
+  (lambda ((n Nat) (p Pg) (inp List)) (costN n p (sinit inp))))
+
+(def sat_core
+  (forall (n Nat) (forall (p Pg) (forall (inp List)
+    (Eq Cert
+      (cert (robs (run (steps n p inp) (compiler p) (rinit_in inp))) (leb n (steps n p inp)))
+      (cert (spec n p inp) true)))))
+  (lambda ((n Nat) (p Pg) (inp List))
+    (trans Cert
+      (cert (robs (run (costN n p (sinit inp)) (compiler p) (rinit_in inp))) (leb n (costN n p (sinit inp))))
+      (cert (spec n p inp) (leb n (costN n p (sinit inp))))
+      (cert (spec n p inp) true)
+      (cong Obs Cert (lambda (z Obs) (cert z (leb n (costN n p (sinit inp)))))
+        (robs (run (costN n p (sinit inp)) (compiler p) (rinit_in inp)))
+        (spec n p inp)
+        (trans Obs
+          (robs (run (costN n p (sinit inp)) (compiler p) (rinit_in inp)))
+          (obs (pjO (rproj (run (costN n p (sinit inp)) (compiler p) (rinit_in inp))))
+               (pjH (rproj (run (costN n p (sinit inp)) (compiler p) (rinit_in inp)))))
+          (spec n p inp)
+          (robs_proj (run (costN n p (sinit inp)) (compiler p) (rinit_in inp)))
+          (trans Obs
+            (obs (pjO (rproj (run (costN n p (sinit inp)) (compiler p) (rinit_in inp))))
+                 (pjH (rproj (run (costN n p (sinit inp)) (compiler p) (rinit_in inp)))))
+            (obs (pjO (sproj p (nrun n p (sinit inp)))) (pjH (sproj p (nrun n p (sinit inp)))))
+            (spec n p inp)
+            (cong Proj Obs (lambda (z Proj) (obs (pjO z) (pjH z)))
+              (rproj (run (costN n p (sinit inp)) (compiler p) (rinit_in inp)))
+              (sproj p (nrun n p (sinit inp)))
+              (runR n p (sinit inp) (rinit_in inp) (refl Proj (pj (lambda (_ Nat) O) O inp nil false))))
+            (eq_sym Obs (sobs (nrun n p (sinit inp))) (obs (pjO (sproj p (nrun n p (sinit inp)))) (pjH (sproj p (nrun n p (sinit inp)))))
+              (sobs_proj p (nrun n p (sinit inp)))))))
+      (cong Bool Cert (lambda (z Bool) (cert (spec n p inp) z)) (leb n (costN n p (sinit inp))) true
+        (progress n p (sinit inp))))))
+
+(def satisfaction (Sat Pg compiler spec steps) sat_core)
